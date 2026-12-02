@@ -115,6 +115,14 @@ async function insertarLotes(client, sql, filas, tamLote, armarParams, sufijo = 
 
         // --- Limpieza previa (re-ejecutable) ---
         await client.query(`DELETE FROM pedido_historial WHERE accion = 'NOTA_HISTORICA_ACCESS'`);
+        // PROTECCION: mermas referencia ordenes con ON DELETE CASCADE - al borrar
+        // las ordenes historicas las mermas se borrarian solas. Se guardan con el
+        // enlace de su orden y se restauran al final revinculadas a las nuevas.
+        await client.query('DROP TABLE IF EXISTS _mermas_hist_bak');
+        await client.query(`CREATE TABLE _mermas_hist_bak AS
+            SELECT m.*, o.enlace_access AS enlace FROM mermas m
+            JOIN produccion_ordenes o ON o.id = m.orden_produccion_id
+            WHERE m.creado_por = 'MIGRACION_ACCESS'`);
         await client.query('DELETE FROM produccion_ordenes WHERE es_historico = TRUE');
         await client.query('DELETE FROM pedidos WHERE es_historico = TRUE');
 
@@ -205,6 +213,16 @@ async function insertarLotes(client, sql, filas, tamLote, armarParams, sufijo = 
             comp += r.rowCount;
         }
         console.log(`Pedidos existentes completados desde Access: ${comp}`);
+
+        // --- 1c) RESTAURAR mermas historicas (protegidas del DELETE en cascada) ---
+        const resMer = await client.query(`
+            INSERT INTO mermas (orden_produccion_id, estacion_id, causa, cantidad, observacion, m2_mermados, creado_por, created_at)
+            SELECT o.id, b.estacion_id, b.causa, b.cantidad, b.observacion, b.m2_mermados, b.creado_por, b.created_at
+            FROM _mermas_hist_bak b
+            JOIN (SELECT enlace_access, MIN(id) AS id FROM produccion_ordenes
+                  WHERE es_historico = TRUE GROUP BY 1) o ON o.enlace_access = b.enlace`);
+        await client.query('DROP TABLE IF EXISTS _mermas_hist_bak');
+        console.log(`Mermas historicas restauradas: ${resMer.rowCount}`);
 
         // --- 2) ÓRDENES (items) desde (D), cruzando (E) por Id_Pedidos ---
         const eMap = new Map();
