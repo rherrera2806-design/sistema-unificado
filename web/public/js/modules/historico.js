@@ -212,7 +212,7 @@ App.registerModule('historico', {
                 <div class="hb-kpis">
                     ${this._kpi('📊', 'Tons. promedio mes', this._num(tons / meses, 1))}
                     <div class="hb-kpi"><div class="hb-kpi-icon">🏭</div><div>
-                        <div class="hb-kpi-lbl">Tons. ${escText(anioFin)}</div>
+                        <div class="hb-kpi-lbl">Tons. ${escText(anioSel)}</div>
                         <div class="hb-kpi-val">${this._num(tonsAnio, 1)}${varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'up' : 'down') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''}</div>
                         ${tonsPrev ? '<div class="hb-kpi-sub">Tons. año pasado: ' + this._num(tonsPrev, 1) + '</div>' : ''}
                     </div></div>
