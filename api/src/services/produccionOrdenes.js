@@ -1,6 +1,6 @@
 const { query } = require('../config/database');
 const { transaction } = require('../config/dbPool');
-const { getPasos, actualizarPaso, eliminarPaso, agregarPaso, crearPasos } = require('./produccionPasos');
+const { getPasos, actualizarPaso, eliminarPaso, agregarPaso, crearPasos, rutaDesdePlan, RUTA_ESTACIONES } = require('./produccionPasos');
 
 /**
  * Deriva el estado de la orden desde el avance real de sus pasos
@@ -85,6 +85,17 @@ const getOrdenes = async (opts = {}) => {
             OR COALESCE(o.fecha_ingreso_sap, o.created_at) >= (CURRENT_DATE - INTERVAL '3 months'))`);
     }
     const whereOrd = 'WHERE ' + condiciones.join(' AND ');
+    // Receta BOM del catalogo: da la COMPOSICION de las ordenes historicas
+    // (materias primas del codigo) que se migraron sin explosion BOM.
+    const recetasRes = await query(`
+        SELECT LOWER(TRIM(rb.codigo_sap_padre)) AS cod, mp.codigo_mp, mp.nombre, mp.espesor_mm, rb.cantidad
+        FROM recetas_bom rb JOIN materias_primas mp ON mp.id = rb.materia_prima_id
+        ORDER BY rb.id`);
+    const bomMap = {};
+    for (const r of recetasRes.rows) {
+        if (!bomMap[r.cod]) bomMap[r.cod] = [];
+        bomMap[r.cod].push({ codigo: r.codigo_mp, nombre: r.nombre, espesor_mm: r.espesor_mm, cantidad: r.cantidad });
+    }
     // vendedor_nombre: usa PRIMERO la columna guardada en la orden (se carga
     // desde el Excel de SAP, se edita a mano y viene del backfill de Pedidos)
     // y solo si está vacía cae al rescate en vivo desde Pedidos
@@ -137,6 +148,16 @@ const getOrdenes = async (opts = {}) => {
     for (const row of result.rows) {
         // Sin estaciones repetidas por pasos partidos (registros parciales)
         row.estaciones = (row.estaciones || []).filter((v, i, a) => i === 0 || v !== a[i - 1]);
+        if (row.es_historico) {
+            // Orden HISTORICA migrada de Access: su ruta real viene del campo
+            // procesos_plan ("C-P-F-T") y su composicion de la receta BOM del
+            // codigo - antes solo mostraba la cascara sin ruta ni BOM.
+            if (!row.estaciones || row.estaciones.length === 0) {
+                const plan = String(row.procesos_plan || '').split('-').map(s => s.trim().toUpperCase()).filter(Boolean);
+                row.estaciones = [...new Set(plan.map(l => RUTA_ESTACIONES[l] || null).filter(Boolean))];
+            }
+            row.bom_receta = bomMap[String(row.codigo_producto || '').trim().toLowerCase()] || null;
+        }
     }
     return result.rows;
 };

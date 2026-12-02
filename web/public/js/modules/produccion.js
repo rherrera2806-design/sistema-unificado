@@ -712,6 +712,13 @@ App.registerModule('produccion', {
 
                     ${reglas.length ? '<div class="po-dr-sec">Reglas extra</div><div class="po-reglas">' + reglas.map(r => '<span class="po-regla" style="background:' + (coloresRegla[r] || '#94a3b8') + '">' + escText(r) + '</span>').join('') + '</div>' : ''}
 
+                    ${(o.bom_receta && o.bom_receta.length) ? `
+                    <div class="po-dr-sec">Composición · Receta BOM</div>
+                    <div class="po-reglas">${o.bom_receta.map(m => `
+                        <span class="po-regla" style="background:#e0e7ff;color:#3730a3" title="${escText(m.nombre || '')}">
+                            MP ${escText(m.codigo || '')} · ${escText(m.nombre || '')}${m.espesor_mm ? ' · ' + this._fmt(m.espesor_mm, 1) + 'mm' : ''}${m.cantidad && Number(m.cantidad) !== 1 ? ' ×' + this._fmt(m.cantidad, 2) : ''}
+                        </span>`).join('')}</div>` : ''}
+
                     <div class="po-dr-sec">Pasos de producción · ${escText(progreso)}</div>
                     ${pasosHtml}
                     ${estDisponibles.length > 0 ? `

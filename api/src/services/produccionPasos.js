@@ -3,6 +3,33 @@ const { query } = require('../config/database');
 // Vocabulario real de estados de cola_produccion_pasos
 const ESTADOS_PASO_VALIDOS = ['PENDIENTE', 'EN_PROCESO', 'PAUSADO', 'TERMINADO', 'MERMADO'];
 
+// Traduccion de las letras de ruta del Access (campo procesos_plan, ej "C-P-F-T")
+// a nombres de operacion. Confirmado con las maquinas reales de fabricacion.
+const RUTA_LETRAS = {
+    C: 'Corte', P: 'Pulido', F: 'Perforado', D: 'Destaje', S: 'Pintado',
+    T: 'Templado', A: 'Armado', L: 'Laminado', R: 'Radio', G: 'Pulido huincha',
+    M: 'Mecanizado', V: 'Vaciado', N: 'Perforado CNC'
+};
+// La misma ruta vista como estaciones de VitroFlow (para filtros)
+const RUTA_ESTACIONES = {
+    C: 'Corte', P: 'Pulido Rectilinea Arq', F: 'Mecanizado', D: 'Mecanizado',
+    S: 'Pintado Arq', T: 'Templado', A: 'Armado', L: 'Laminado VM',
+    R: 'Radio o Pulido Manual', G: 'Radio o Pulido Manual', M: 'Mecanizado',
+    V: 'Mecanizado', N: 'Mecanizado'
+};
+const rutaDesdePlan = (procesosPlan) => {
+    if (!procesosPlan) return [];
+    return String(procesosPlan).split('-').map(s => s.trim()).filter(Boolean).map((letra, i) => ({
+        id: null,
+        orden_secuencia: i + 1,
+        estacion_id: null,
+        estado: 'TERMINADO',
+        hora_inicio: null,
+        hora_fin: null,
+        nombre_estacion: RUTA_LETRAS[letra.toUpperCase()] || letra
+    }));
+};
+
 const getPasos = async (ordenId) => {
     const result = await query(`
         SELECT p.*, e.nombre_estacion, e.orden_secuencia_defecto
@@ -11,6 +38,12 @@ const getPasos = async (ordenId) => {
         WHERE p.orden_produccion_id = $1
         ORDER BY p.orden_secuencia
     `, [ordenId]);
+    if (result.rows.length > 0) return result.rows;
+    // Orden HISTORICA migrada de Access: sus pasos no viven en la cola
+    // operativa; la ruta real viene del campo procesos_plan ("C-P-F-T") y
+    // se muestra como pasos terminados (es historia).
+    const ord = await query('SELECT es_historico, procesos_plan FROM produccion_ordenes WHERE id = $1', [ordenId]);
+    if (ord.rows.length > 0 && ord.rows[0].es_historico) return rutaDesdePlan(ord.rows[0].procesos_plan);
     return result.rows;
 };
 
@@ -74,4 +107,4 @@ const crearPasos = async (ordenId, estacionesBaseIds, q = query) => {
     }
 };
 
-module.exports = { getPasos, actualizarPaso, eliminarPaso, agregarPaso, crearPasos };
+module.exports = { getPasos, actualizarPaso, eliminarPaso, agregarPaso, crearPasos, rutaDesdePlan, RUTA_ESTACIONES };
