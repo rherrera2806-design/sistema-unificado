@@ -1,202 +1,419 @@
 // ============================================================
-// HISTÓRICO · Producción, entregas y mermas desde 2021
-// Une el historico migrado de Access con lo registrado en el sistema:
-// una sola verdad para analizar la operacion completa.
+// HISTORICO · Dashboard estilo Power BI
+// KPIs, filtros (ano/mes/cliente/familia/grupo/vendedor/entrega),
+// toneladas fabricadas por mes, tabla de familias con las 4 unidades
+// fundamentales (Un, M2, Tons, ml), kilos por vendedor, tipo de entrega
+// y distribucion por grupo.
 // ============================================================
 App.registerModule('historico', {
-    _tab: 'produccion',
-    _por: 'anio',
-    _desde: '',
-    _hasta: '',
-    _datos: { produccion: [], entregas: [], mermas: [] },
+    _filas: [],
+    _dias: 0,
+    _meses: 0,
+    _f: { desde: '2021-01-01', hasta: '', cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' },
+    _anios: [],
+    _mesSel: [],
+    _metrica: 'kilos',
+    _listas: { clientes: [], familias: [], grupos: [], vendedores: [], entregas: [] },
+    _colores: {
+        'Arquitectura': '#7cb342', 'Carroceros': '#5b9bd5', 'Carrocería': '#5b9bd5',
+        'Laminado': '#1f2937', 'Laminado VM': '#8b5cf6', 'Termopanel': '#35c1f1',
+        'Termo Triple': '#22c55e', 'Servicios': '#f59e0b', 'Dvh': '#a78bfa',
+        'Sin grupo': '#cbd5e1', 'Otro': '#cbd5e1'
+    },
 
     async render() {
         const el = document.getElementById('page-historico');
         if (!el) return;
         el.innerHTML = this._estilos() + `
-            <div class="hi-hero">
+            <div class="hb-hero">
                 <div>
-                    <h2>Histórico · Producción y Entregas</h2>
-                    <p>Historia completa desde 2021 · producción por estación, entregas a bodega y mermas</p>
+                    <h2>Histórico · Dashboard de Producción</h2>
+                    <p>Historia completa desde 2021 · las 4 unidades fundamentales: und · kg · m² · ml</p>
                 </div>
-                <div class="hi-hero-actions">
-                    <label class="hi-lbl">Desde</label>
-                    <input type="date" id="hiDesde" value="${this._desde}" class="hi-input">
-                    <label class="hi-lbl">Hasta</label>
-                    <input type="date" id="hiHasta" value="${this._hasta}" class="hi-input">
-                    <select id="hiPor" class="hi-input">
-                        <option value="anio" ${this._por === 'anio' ? 'selected' : ''}>Por año</option>
-                        <option value="mes" ${this._por === 'mes' ? 'selected' : ''}>Por mes</option>
-                    </select>
-                    <button class="hi-btn primary" onclick="App.modules.historico.cargar()">Actualizar</button>
+                <div class="hb-fecha-range">
+                    <input type="date" id="hbDesde" value="${this._f.desde}" class="hb-input">
+                    <span class="hb-range-sep">→</span>
+                    <input type="date" id="hbHasta" value="${this._f.hasta}" class="hb-input">
+                    <button class="hb-btn primary" onclick="App.modules.historico.cargar()">Actualizar</button>
+                    <button class="hb-btn" onclick="App.modules.historico.limpiar()">Anular toda la selección</button>
                 </div>
             </div>
-            <div class="hi-tabs">
-                <button class="hi-tab ${this._tab === 'produccion' ? 'active' : ''}" onclick="App.modules.historico.tab('produccion')">⚙ Producción por estación</button>
-                <button class="hi-tab ${this._tab === 'entregas' ? 'active' : ''}" onclick="App.modules.historico.tab('entregas')">📦 Entregas a bodega</button>
-                <button class="hi-tab ${this._tab === 'mermas' ? 'active' : ''}" onclick="App.modules.historico.tab('mermas')">⚠ Mermas y reposiciones</button>
+            <div class="hb-filtros">
+                <div class="hb-frow"><span class="hb-flbl">Año</span><div id="hbAnios" class="hb-chips"></div></div>
+                <div class="hb-frow"><span class="hb-flbl">Mes</span><div id="hbMeses" class="hb-chips"></div></div>
+                <div class="hb-frow selects">
+                    <select id="hbCliente" class="hb-select"><option value="">Cliente</option></select>
+                    <select id="hbFamilia" class="hb-select"><option value="">Familia</option></select>
+                    <select id="hbGrupo" class="hb-select"><option value="">Grupo</option></select>
+                    <select id="hbVendedor" class="hb-select"><option value="">Vendedor</option></select>
+                    <select id="hbEntrega" class="hb-select"><option value="">Tipo entrega</option></select>
+                </div>
             </div>
-            <div id="hiBody"><div class="hi-loading">Cargando histórico...</div></div>`;
+            <div id="hbBody"><div class="hb-loading">Cargando histórico...</div></div>`;
         await this.cargar();
     },
 
-    tab(t) {
-        this._tab = t;
-        document.querySelectorAll('.hi-tab').forEach((b, i) => {
-            b.classList.toggle('active', ['produccion', 'entregas', 'mermas'][i] === t);
-        });
-        this._pintar();
+    limpiar() {
+        this._f = { desde: this._f.desde, hasta: this._f.hasta, cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' };
+        this._anios = [];
+        this._mesSel = [];
+        this.render();
     },
 
     async cargar() {
-        this._desde = (document.getElementById('hiDesde') || {}).value || '';
-        this._hasta = (document.getElementById('hiHasta') || {}).value || '';
-        this._por = (document.getElementById('hiPor') || {}).value || 'anio';
-        const q = `desde=${this._desde}&hasta=${this._hasta}&por=${this._por}`;
+        this._f.desde = (document.getElementById('hbDesde') || {}).value || '';
+        this._f.hasta = (document.getElementById('hbHasta') || {}).value || '';
+        const q = new URLSearchParams({
+            desde: this._f.desde, hasta: this._f.hasta,
+            cliente: this._f.cliente, familia: this._f.familia, grupo: this._f.grupo,
+            vendedor: this._f.vendedor, entrega: this._f.entrega
+        }).toString();
         try {
-            const [p, e, m] = await Promise.all([
-                fetch('/api/historico/produccion?' + q).then(r => r.json()),
-                fetch('/api/historico/entregas?' + q).then(r => r.json()),
-                fetch('/api/historico/mermas?' + q).then(r => r.json())
+            const [datos, listas] = await Promise.all([
+                fetch('/api/historico/dashboard?' + q).then(r => r.json()),
+                Object.keys(this._listas).some(k => this._listas[k].length)
+                    ? Promise.resolve(null)
+                    : fetch('/api/historico/filtros').then(r => r.json())
             ]);
-            this._datos = { produccion: p, entregas: e, mermas: m };
+            if (listas) this._listas = listas;
+            this._filas = datos.filas || [];
+            this._dias = datos.dias || 0;
+            this._meses = datos.meses || 0;
+            this._pintarFiltros();
             this._pintar();
         } catch (err) {
-            document.getElementById('hiBody').innerHTML = '<div class="hi-loading" style="color:#dc2626">Error al cargar: ' + escText(err.message) + '</div>';
+            document.getElementById('hbBody').innerHTML = '<div class="hb-loading" style="color:#dc2626">Error: ' + escText(err.message) + '</div>';
         }
+    },
+
+    // ---------- Filtros ----------
+    _pintarFiltros() {
+        const anios = [...new Set(this._filas.map(f => f.mes ? f.mes.slice(0, 4) : ''))].filter(Boolean).sort();
+        const cont = document.getElementById('hbAnios');
+        if (cont) cont.innerHTML = anios.map(a => `<button class="hb-chip ${this._anios.includes(a) ? 'on' : ''}" onclick="App.modules.historico.toggleAnio('${a}')">${a}</button>`).join('');
+        const mcont = document.getElementById('hbMeses');
+        const nombres = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+        if (mcont) mcont.innerHTML = nombres.map((n, i) => `<button class="hb-chip ${this._mesSel.includes(i + 1) ? 'on' : ''}" onclick="App.modules.historico.toggleMes(${i + 1})">${n}</button>`).join('');
+        const setOpts = (id, lista, sel) => {
+            const el = document.getElementById(id);
+            if (el) el.innerHTML = '<option value="">' + el.options[0].text + '</option>' + lista.map(v => `<option value="${escText(v)}" ${sel === v ? 'selected' : ''}>${escText(v)}</option>`).join('');
+        };
+        setOpts('hbCliente', this._listas.clientes, this._f.cliente);
+        setOpts('hbFamilia', this._listas.familias, this._f.familia);
+        setOpts('hbGrupo', this._listas.grupos, this._f.grupo);
+        setOpts('hbVendedor', this._listas.vendedores, this._f.vendedor);
+        setOpts('hbEntrega', this._listas.entregas, this._f.entrega);
+        ['hbCliente:cliente', 'hbFamilia:familia', 'hbGrupo:grupo', 'hbVendedor:vendedor', 'hbEntrega:entrega'].forEach(par => {
+            const [id, campo] = par.split(':');
+            const el = document.getElementById(id);
+            if (el) el.onchange = () => { this._f[campo] = el.value; this._pintar(); };
+        });
+    },
+    toggleAnio(a) {
+        const i = this._anios.indexOf(a);
+        if (i >= 0) this._anios.splice(i, 1); else this._anios.push(a);
+        this._pintarFiltros();
+        this._pintar();
+    },
+    toggleMes(m) {
+        const i = this._mesSel.indexOf(m);
+        if (i >= 0) this._mesSel.splice(i, 1); else this._mesSel.push(m);
+        this._pintarFiltros();
+        this._pintar();
+    },
+    setMetrica(m) { this._metrica = m; this._pintar(); },
+
+    // ---------- Datos filtrados (chips año/mes en JS) ----------
+    _filtradas() {
+        return this._filas.filter(f => {
+            const anio = (f.mes || '').slice(0, 4);
+            const mes = Number((f.mes || '').slice(5, 7));
+            if (this._anios.length && !this._anios.includes(anio)) return false;
+            if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
+            return true;
+        });
     },
 
     _pintar() {
-        const body = document.getElementById('hiBody');
+        const body = document.getElementById('hbBody');
         if (!body) return;
-        if (this._tab === 'produccion') body.innerHTML = this._pintarProduccion();
-        else if (this._tab === 'entregas') body.innerHTML = this._pintarEntregas();
-        else body.innerHTML = this._pintarMermas();
-    },
+        const filas = this._filtradas();
+        if (!filas.length) { body.innerHTML = '<div class="hb-loading">Sin datos con los filtros seleccionados</div>'; return; }
 
-    // ===== Producción: estaciones × periodos =====
-    _pintarProduccion() {
-        const rows = this._datos.produccion || [];
-        if (!rows.length) return '<div class="hi-loading">Sin datos en el rango seleccionado</div>';
-        const periodos = [...new Set(rows.map(r => r.periodo))].sort();
-        const estMap = {};
-        for (const r of rows) {
-            const k = r.estacion || 'Sin estación';
-            if (!estMap[k]) estMap[k] = { total: 0, per: {} };
-            estMap[k].per[r.periodo] = (estMap[k].per[r.periodo] || 0) + Number(r.unidades || 0);
-            estMap[k].total += Number(r.unidades || 0);
+        const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
+        for (const f of filas) {
+            tot.unidades += Number(f.unidades || 0);
+            tot.kilos += Number(f.kilos || 0);
+            tot.m2 += Number(f.m2 || 0);
+            tot.ml += Number(f.ml || 0);
         }
-        const ests = Object.keys(estMap).sort((a, b) => estMap[b].total - estMap[a].total);
-        const totPer = periodos.map(p => ests.reduce((s, e) => s + (estMap[e].per[p] || 0), 0));
-        const granTotal = ests.reduce((s, e) => s + estMap[e].total, 0);
-        return `
-            <div class="hi-card">
-                <div class="hi-card-head"><span class="hi-chip blue">Unidades producidas</span><span class="hi-sub">${ests.length} estaciones · ${periodos.length} periodos · <b>${this._fmt(granTotal)}</b> und en total</span></div>
-                <div class="hi-table-wrap"><table class="hi-table">
-                    <thead><tr><th class="sticky">Estación</th>${periodos.map(p => `<th>${p}</th>`).join('')}<th class="tot">Total</th></tr></thead>
-                    <tbody>
-                        ${ests.map(e => `<tr><td class="sticky name">${escText(e)}</td>${periodos.map(p => {
-                            const v = estMap[e].per[p] || 0;
-                            return `<td class="${v ? '' : 'dim'}">${v ? this._fmt(v) : '·'}</td>`;
-                        }).join('')}<td class="tot"><b>${this._fmt(estMap[e].total)}</b></td></tr>`).join('')}
-                        <tr class="total-row"><td class="sticky">Total</td>${totPer.map(v => `<td><b>${this._fmt(v)}</b></td>`).join('')}<td class="tot"><b>${this._fmt(granTotal)}</b></td></tr>
-                    </tbody>
-                </table></div>
+        const meses = new Set(filas.map(f => f.mes)).size || 1;
+        const dias = new Set(filas.map(f => f.mes)).size; // aprox: meses con produccion
+        const tons = tot.kilos / 1000;
+
+        body.innerHTML = `
+            <div class="hb-grid">
+                <div class="hb-kpis">
+                    ${this._kpi('📊', 'Tons. promedio mes', this._num(tons / meses, 1))}
+                    ${this._kpi('🏭', 'Tons. en el rango', this._num(tons, 1) + ' t')}
+                    ${this._kpi('📦', 'Un promedio mes', this._num(tot.unidades / meses, 0))}
+                    ${this._kpi('🧱', 'Media M² mes', this._num(tot.m2 / meses, 0))}
+                    ${this._kpi('⚖', 'Tons. por día', this._num(tons / (this._dias || 1), 2))}
+                    ${this._kpi('📅', 'Cant. de días', this._num(this._dias, 0))}
+                </div>
+                <div class="hb-main">
+                    ${this._graficoMeses(filas)}
+                    <div class="hb-bottom">
+                        ${this._tablaFamilias(filas)}
+                        <div class="hb-col">
+                            ${this._barrasVendedor(filas)}
+                            ${this._barrasEntrega(filas)}
+                        </div>
+                        <div class="hb-col">
+                            ${this._pieGrupos(filas)}
+                        </div>
+                    </div>
+                </div>
             </div>`;
     },
 
-    // ===== Entregas: periodos =====
-    _pintarEntregas() {
-        const rows = this._datos.entregas || [];
-        if (!rows.length) return '<div class="hi-loading">Sin datos en el rango seleccionado</div>';
-        const total = rows.reduce((s, r) => s + Number(r.unidades || 0), 0);
-        const partes = rows.reduce((s, r) => s + Number(r.registros || 0), 0);
+    _kpi(icon, lbl, val) {
+        return `<div class="hb-kpi"><div class="hb-kpi-icon">${icon}</div><div><div class="hb-kpi-lbl">${lbl}</div><div class="hb-kpi-val">${val}</div></div></div>`;
+    },
+
+    // ---------- Gráfico de barras apiladas por mes × grupo ----------
+    _graficoMeses(filas) {
+        const metrica = this._metrica;
+        const etiquetas = { kilos: 'TONELADAS FABRICADAS POR MES', unidades: 'UNIDADES FABRICADAS POR MES', m2: 'M² FABRICADOS POR MES', ml: 'METROS LINEALES FABRICADOS POR MES' };
+        const unidadFmt = { kilos: ' t', unidades: ' und', m2: ' m²', ml: ' ml' };
+        const porMes = {};
+        const gruposSet = new Set();
+        for (const f of filas) {
+            const v = metrica === 'kilos' ? Number(f.kilos || 0) / 1000 : Number(f[metrica] || 0);
+            porMes[f.mes] = porMes[f.mes] || { total: 0, porGrupo: {} };
+            porMes[f.mes].porGrupo[f.grupo] = (porMes[f.mes].porGrupo[f.grupo] || 0) + v;
+            porMes[f.mes].total += v;
+            gruposSet.add(f.grupo);
+        }
+        const meses = Object.keys(porMes).sort();
+        const max = Math.max(...meses.map(m => porMes[m].total), 1);
+        const grupos = [...gruposSet].sort((a, b) => {
+            const sa = meses.reduce((s, m) => s + (porMes[m].porGrupo[a] || 0), 0);
+            const sb = meses.reduce((s, m) => s + (porMes[m].porGrupo[b] || 0), 0);
+            return sb - sa;
+        });
         return `
-            <div class="hi-card">
-                <div class="hi-card-head"><span class="hi-chip green">Producto terminado entregado a bodega</span><span class="hi-sub">${rows.length} periodos · <b>${this._fmt(total)}</b> und · ${this._fmt(partes)} partes</span></div>
-                <div class="hi-table-wrap"><table class="hi-table">
-                    <thead><tr><th>Periodo</th><th>Unidades</th><th>Partes</th><th class="tot">Promedio / parte</th></tr></thead>
+            <div class="hb-card">
+                <div class="hb-card-head">
+                    <span class="hb-card-title">${etiquetas[metrica]}</span>
+                    <div class="hb-chips">${['kilos', 'unidades', 'm2', 'ml'].map(m => `<button class="hb-chip ${metrica === m ? 'on' : ''}" onclick="App.modules.historico.setMetrica('${m}')">${m === 'kilos' ? 'Tons' : m === 'unidades' ? 'Un' : m === 'm2' ? 'M²' : 'ml'}</button>`).join('')}</div>
+                </div>
+                <div class="hb-chart">
+                    <div class="hb-bars">
+                        ${meses.map(m => {
+                            const d = porMes[m];
+                            return `<div class="hb-bar-col">
+                                <div class="hb-bar-total">${this._num(d.total, d.total >= 100 ? 0 : 1)}</div>
+                                <div class="hb-bar" style="height:${Math.max((d.total / max) * 100, 2)}%">
+                                    ${grupos.map(g => {
+                                        const v = d.porGrupo[g] || 0;
+                                        if (!v) return '';
+                                        return `<div class="hb-seg" style="flex:${v};background:${this._col(g)}" title="${escText(g)}: ${this._num(v, 1)}${unidadFmt[metrica]}"></div>`;
+                                    }).join('')}
+                                </div>
+                                <div class="hb-bar-lbl">${m.slice(5)}/${m.slice(2, 4)}</div>
+                            </div>`;
+                        }).join('')}
+                    </div>
+                    <div class="hb-legend">${grupos.map(g => `<span class="hb-leg"><i style="background:${this._col(g)}"></i>${escText(g)}</span>`).join('')}</div>
+                </div>
+            </div>`;
+    },
+
+    // ---------- Tabla familias con las 4 unidades ----------
+    _tablaFamilias(filas) {
+        const mapa = {};
+        for (const f of filas) {
+            const k = f.familia || 'Sin familia';
+            if (!mapa[k]) mapa[k] = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
+            mapa[k].unidades += Number(f.unidades || 0);
+            mapa[k].kilos += Number(f.kilos || 0);
+            mapa[k].m2 += Number(f.m2 || 0);
+            mapa[k].ml += Number(f.ml || 0);
+        }
+        const fams = Object.keys(mapa).sort((a, b) => mapa[b].kilos - mapa[a].kilos);
+        const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
+        Object.values(mapa).forEach(v => { tot.unidades += v.unidades; tot.kilos += v.kilos; tot.m2 += v.m2; tot.ml += v.ml; });
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Familia · las 4 unidades</span></div>
+                <div class="hb-table-wrap"><table class="hb-table">
+                    <thead><tr><th class="sticky">Familia</th><th>Un</th><th>M²</th><th>Tons</th><th>ml</th></tr></thead>
                     <tbody>
-                        ${rows.map(r => `<tr>
-                            <td class="name">${escText(r.periodo)}</td>
-                            <td><b>${this._fmt(r.unidades)}</b></td>
-                            <td class="dim">${this._fmt(r.registros)}</td>
-                            <td class="tot">${r.registros > 0 ? this._fmt(Math.round(Number(r.unidades) / Number(r.registros))) : '·'}</td>
+                        ${fams.map(f => `<tr>
+                            <td class="sticky name">${escText(f)}</td>
+                            <td>${this._num(mapa[f].unidades, 0)}</td>
+                            <td>${this._num(mapa[f].m2, 0)}</td>
+                            <td><b>${this._num(mapa[f].kilos / 1000, 1)}</b></td>
+                            <td>${this._num(mapa[f].ml, 0)}</td>
                         </tr>`).join('')}
-                        <tr class="total-row"><td>Total</td><td><b>${this._fmt(total)}</b></td><td>${this._fmt(partes)}</td><td class="tot">${partes > 0 ? this._fmt(Math.round(total / partes)) : '·'}</td></tr>
+                        <tr class="total-row"><td class="sticky">Total</td>
+                            <td>${this._num(tot.unidades, 0)}</td><td>${this._num(tot.m2, 0)}</td>
+                            <td>${this._num(tot.kilos / 1000, 1)}</td><td>${this._num(tot.ml, 0)}</td></tr>
                     </tbody>
                 </table></div>
             </div>`;
     },
 
-    // ===== Mermas: causas × periodos =====
-    _pintarMermas() {
-        const rows = this._datos.mermas || [];
-        if (!rows.length) return '<div class="hi-loading">Sin datos en el rango seleccionado</div>';
-        const periodos = [...new Set(rows.map(r => r.periodo))].sort();
-        const causaMap = {};
-        for (const r of rows) {
-            const k = r.causa || 'Sin causa';
-            if (!causaMap[k]) causaMap[k] = { total: 0, m2: 0, per: {} };
-            causaMap[k].per[r.periodo] = (causaMap[k].per[r.periodo] || 0) + Number(r.cantidad || 0);
-            causaMap[k].total += Number(r.cantidad || 0);
-            causaMap[k].m2 += Number(r.m2 || 0);
+    // ---------- Kilos por vendedor ----------
+    _barrasVendedor(filas) {
+        const mapa = {};
+        for (const f of filas) {
+            const k = f.vendedor || 'Sin vendedor';
+            mapa[k] = (mapa[k] || 0) + Number(f.kilos || 0);
         }
-        const causas = Object.keys(causaMap).sort((a, b) => causaMap[b].total - causaMap[a].total);
-        const totPer = periodos.map(p => causas.reduce((s, c) => s + (causaMap[c].per[p] || 0), 0));
-        const granTotal = causas.reduce((s, c) => s + causaMap[c].total, 0);
-        const granM2 = causas.reduce((s, c) => s + causaMap[c].m2, 0);
+        const lista = Object.entries(mapa).sort((a, b) => b[1] - a[1]).slice(0, 12);
+        const max = lista.length ? lista[0][1] : 1;
         return `
-            <div class="hi-card">
-                <div class="hi-card-head"><span class="hi-chip red">Mermas y reposiciones internas</span><span class="hi-sub">${causas.length} causas · <b>${this._fmt(granTotal)}</b> piezas · ${this._fmt(Math.round(granM2))} m²</span></div>
-                <div class="hi-table-wrap"><table class="hi-table">
-                    <thead><tr><th class="sticky">Causa</th>${periodos.map(p => `<th>${p}</th>`).join('')}<th class="tot">Total</th><th class="tot">m²</th></tr></thead>
-                    <tbody>
-                        ${causas.map(c => `<tr><td class="sticky name">${escText(c)}</td>${periodos.map(p => {
-                            const v = causaMap[c].per[p] || 0;
-                            return `<td class="${v ? '' : 'dim'}">${v ? this._fmt(v) : '·'}</td>`;
-                        }).join('')}<td class="tot"><b>${this._fmt(causaMap[c].total)}</b></td><td class="tot dim">${this._fmt(Math.round(causaMap[c].m2))}</td></tr>`).join('')}
-                        <tr class="total-row"><td class="sticky">Total</td>${totPer.map(v => `<td><b>${this._fmt(v)}</b></td>`).join('')}<td class="tot"><b>${this._fmt(granTotal)}</b></td><td class="tot">${this._fmt(Math.round(granM2))}</td></tr>
-                    </tbody>
-                </table></div>
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Kilos por Vendedor</span></div>
+                <div class="hb-hbars">
+                    ${lista.map(([k, v]) => `
+                        <div class="hb-hbar-row">
+                            <div class="hb-hbar-lbl" title="${escText(k)}">${escText(k)}</div>
+                            <div class="hb-hbar-track"><div class="hb-hbar-fill" style="width:${Math.max((v / max) * 100, 2)}%"></div></div>
+                            <div class="hb-hbar-val">${this._num(v / 1000, 1)} t</div>
+                        </div>`).join('')}
+                </div>
             </div>`;
     },
 
-    _fmt(n) { return Number(n || 0).toLocaleString('es-CL'); },
+    // ---------- Tons por tipo de entrega ----------
+    _barrasEntrega(filas) {
+        const mapa = {};
+        for (const f of filas) {
+            const k = f.entrega || 'Sin dato';
+            mapa[k] = (mapa[k] || 0) + Number(f.kilos || 0);
+        }
+        const lista = Object.entries(mapa).sort((a, b) => b[1] - a[1]);
+        const max = lista.length ? lista[0][1] : 1;
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Tons. por tipo de entrega</span></div>
+                <div class="hb-hbars">
+                    ${lista.map(([k, v]) => `
+                        <div class="hb-hbar-row">
+                            <div class="hb-hbar-lbl">${escText(k)}</div>
+                            <div class="hb-hbar-track"><div class="hb-hbar-fill green" style="width:${Math.max((v / max) * 100, 2)}%"></div></div>
+                            <div class="hb-hbar-val">${this._num(v / 1000, 1)} t</div>
+                        </div>`).join('')}
+                </div>
+            </div>`;
+    },
+
+    // ---------- Pie de grupos ----------
+    _pieGrupos(filas) {
+        const mapa = {};
+        let total = 0;
+        for (const f of filas) {
+            const k = f.grupo || 'Sin grupo';
+            mapa[k] = (mapa[k] || 0) + Number(f.kilos || 0);
+            total += Number(f.kilos || 0);
+        }
+        const lista = Object.entries(mapa).sort((a, b) => b[1] - a[1]);
+        let acum = 0;
+        const stops = lista.map(([k, v]) => {
+            const ini = acum;
+            acum += total ? (v / total) * 100 : 0;
+            return `${this._col(k)} ${ini}% ${acum}%`;
+        }).join(', ');
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Distribución por grupo</span></div>
+                <div class="hb-pie-wrap">
+                    <div class="hb-pie" style="background:conic-gradient(${stops})"><div class="hb-pie-hole"></div></div>
+                    <div class="hb-pie-list">
+                        ${lista.map(([k, v]) => `
+                            <div class="hb-pie-item">
+                                <i style="background:${this._col(k)}"></i>
+                                <span class="k">${escText(k)}</span>
+                                <span class="v">${this._num(total ? (v / total) * 100 : 0, 1)}%</span>
+                            </div>`).join('')}
+                    </div>
+                </div>
+            </div>`;
+    },
+
+    _col(g) { return this._colores[g] || this._colores['Otro']; },
+    _num(n, dec) {
+        return Number(n || 0).toLocaleString('es-CL', { minimumFractionDigits: dec || 0, maximumFractionDigits: dec || 0 });
+    },
 
     _estilos() {
         return `<style>
-            .hi-hero{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;background:linear-gradient(135deg,#0f172a,#1e293b);color:#fff;border-radius:14px;padding:18px 22px;margin-bottom:14px}
-            .hi-hero h2{font-size:19px;font-weight:800;margin:0}
-            .hi-hero p{font-size:12px;color:#94a3b8;margin:4px 0 0}
-            .hi-hero-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-            .hi-lbl{font-size:10px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.5px}
-            .hi-input{padding:8px 10px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font-size:12px}
-            .hi-btn{padding:8px 16px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid #334155;background:#1e293b;color:#e2e8f0}
-            .hi-btn.primary{background:#2563eb;border-color:#2563eb;color:#fff}
-            .hi-tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
-            .hi-tab{padding:9px 16px;border-radius:10px;border:1px solid #e2e8f0;background:#fff;font-size:12px;font-weight:700;color:#64748b;cursor:pointer}
-            .hi-tab.active{background:#0f172a;color:#fff;border-color:#0f172a}
-            .hi-loading{padding:30px;text-align:center;color:#64748b;font-size:13px}
-            .hi-card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden}
-            .hi-card-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:13px 16px;border-bottom:1px solid #f1f5f9}
-            .hi-chip{font-size:10px;font-weight:800;padding:4px 11px;border-radius:12px;letter-spacing:.4px;text-transform:uppercase}
-            .hi-chip.blue{background:#e0e7ff;color:#3730a3}
-            .hi-chip.green{background:#dcfce7;color:#15803d}
-            .hi-chip.red{background:#fee2e2;color:#b91c1c}
-            .hi-sub{font-size:11.5px;color:#64748b}
-            .hi-table-wrap{overflow-x:auto;max-height:70vh;overflow-y:auto}
-            .hi-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-            .hi-table th{position:sticky;top:0;background:#f8fafc;color:#64748b;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;padding:10px 12px;text-align:right;border-bottom:2px solid #e2e8f0;white-space:nowrap;z-index:2}
-            .hi-table th.sticky{left:0;text-align:left;z-index:3}
-            .hi-table td{padding:8px 12px;font-size:12.5px;text-align:right;border-bottom:1px solid #f1f5f9;white-space:nowrap}
-            .hi-table td.sticky{position:sticky;left:0;background:#fff;text-align:left}
-            .hi-table td.name{font-weight:700;color:#0f172a}
-            .hi-table td.dim{color:#cbd5e1}
-            .hi-table td.tot,.hi-table th.tot{background:#f8fafc;font-weight:800}
-            .hi-table tr:hover td{background:#f8fafc}
-            .hi-table tr.total-row td{background:#0f172a;color:#fff;font-weight:800;border:none}
-            .hi-table tr.total-row td.sticky{background:#0f172a}
+            .hb-hero{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;background:linear-gradient(135deg,#0f172a,#1e3a5f);color:#fff;border-radius:14px;padding:18px 22px;margin-bottom:12px}
+            .hb-hero h2{font-size:19px;font-weight:800;margin:0}
+            .hb-hero p{font-size:12px;color:#94a3b8;margin:4px 0 0}
+            .hb-fecha-range{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+            .hb-range-sep{color:#64748b}
+            .hb-input{padding:8px 10px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font-size:12px}
+            .hb-btn{padding:8px 14px;border-radius:8px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid #334155;background:#1e293b;color:#e2e8f0}
+            .hb-btn.primary{background:#2563eb;border-color:#2563eb;color:#fff}
+            .hb-filtros{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;margin-bottom:12px}
+            .hb-frow{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:8px}
+            .hb-frow:last-child{margin-bottom:0}
+            .hb-flbl{font-size:9.5px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.6px;min-width:44px}
+            .hb-chips{display:flex;gap:6px;flex-wrap:wrap}
+            .hb-chip{padding:6px 13px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;font-size:11px;font-weight:700;color:#475569;cursor:pointer}
+            .hb-chip.on{background:#0f172a;color:#fff;border-color:#0f172a}
+            .hb-select{padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:11.5px;color:#334155;background:#fff;min-width:130px}
+            .hb-loading{padding:40px;text-align:center;color:#64748b;font-size:13px}
+            .hb-grid{display:flex;gap:12px;align-items:flex-start}
+            .hb-kpis{display:flex;flex-direction:column;gap:10px;width:220px;flex-shrink:0}
+            .hb-kpi{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px}
+            .hb-kpi-icon{font-size:22px}
+            .hb-kpi-lbl{font-size:9.5px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.4px}
+            .hb-kpi-val{font-size:20px;font-weight:800;color:#0f172a;font-variant-numeric:tabular-nums}
+            .hb-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
+            .hb-card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden}
+            .hb-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 14px;border-bottom:1px solid #f1f5f9}
+            .hb-card-title{font-size:11px;font-weight:800;color:#0f172a;text-transform:uppercase;letter-spacing:.6px}
+            .hb-chart{padding:14px 16px 10px}
+            .hb-bars{display:flex;align-items:flex-end;gap:10px;height:260px;overflow-x:auto;padding-bottom:4px}
+            .hb-bar-col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;flex:1;min-width:38px;height:100%}
+            .hb-bar-total{font-size:10px;font-weight:800;color:#334155;margin-bottom:3px;font-variant-numeric:tabular-nums}
+            .hb-bar{width:100%;max-width:52px;display:flex;flex-direction:column-reverse;border-radius:4px 4px 0 0;overflow:hidden}
+            .hb-seg{width:100%;min-height:2px}
+            .hb-bar-lbl{font-size:9.5px;color:#64748b;margin-top:5px;white-space:nowrap}
+            .hb-legend{display:flex;gap:12px;flex-wrap:wrap;padding:10px 2px 2px;border-top:1px solid #f1f5f9;margin-top:8px}
+            .hb-leg{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:700;color:#475569}
+            .hb-leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
+            .hb-bottom{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:12px;align-items:start}
+            .hb-col{display:flex;flex-direction:column;gap:12px}
+            .hb-table-wrap{max-height:320px;overflow-y:auto}
+            .hb-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+            .hb-table th{position:sticky;top:0;background:#f8fafc;color:#64748b;font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;padding:9px 11px;text-align:right;border-bottom:2px solid #e2e8f0;white-space:nowrap}
+            .hb-table th.sticky{left:0;text-align:left}
+            .hb-table td{padding:7px 11px;font-size:11.5px;text-align:right;border-bottom:1px solid #f1f5f9;white-space:nowrap}
+            .hb-table td.sticky{text-align:left}
+            .hb-table td.name{font-weight:700;color:#0f172a}
+            .hb-table tr.total-row td{background:#0f172a;color:#fff;font-weight:800;border:none}
+            .hb-hbars{padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+            .hb-hbar-row{display:flex;align-items:center;gap:9px}
+            .hb-hbar-lbl{width:110px;font-size:10.5px;font-weight:600;color:#334155;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+            .hb-hbar-track{flex:1;height:12px;background:#f1f5f9;border-radius:6px;overflow:hidden}
+            .hb-hbar-fill{height:100%;background:#e11d48;border-radius:6px}
+            .hb-hbar-fill.green{background:#16a34a}
+            .hb-hbar-val{width:52px;font-size:10.5px;font-weight:800;color:#334155;text-align:right;font-variant-numeric:tabular-nums}
+            .hb-pie-wrap{display:flex;align-items:center;gap:14px;padding:14px}
+            .hb-pie{width:130px;height:130px;border-radius:50%;position:relative;flex-shrink:0}
+            .hb-pie-hole{position:absolute;inset:32%;background:#fff;border-radius:50%}
+            .hb-pie-list{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}
+            .hb-pie-item{display:flex;align-items:center;gap:7px;font-size:11px}
+            .hb-pie-item i{width:10px;height:10px;border-radius:3px;flex-shrink:0}
+            .hb-pie-item .k{flex:1;color:#334155;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+            .hb-pie-item .v{font-weight:800;color:#0f172a;font-variant-numeric:tabular-nums}
+            @media (max-width:1100px){.hb-grid{flex-direction:column}.hb-kpis{width:100%;flex-direction:row;flex-wrap:wrap}.hb-bottom{grid-template-columns:1fr}}
         </style>`;
     }
 });

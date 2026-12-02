@@ -3,78 +3,112 @@ const router = express.Router();
 const { query } = require('../config/database');
 const { requireAnyPerm } = require('../middleware/permisos');
 
-// El historico usa el mismo permiso que el modulo de reportes de produccion
+// Dashboard historico estilo Power BI: TODOS los indicadores con las 4
+// unidades fundamentales (unidades, kilos, m2, ml).
 const MOD = 'prod_reportes';
 const canView = requireAnyPerm(MOD);
 
-// Agrupacion por periodo: anio ('YYYY') o mes ('YYYY-MM')
-const grupoExpr = (por) => por === 'mes' ? "TO_CHAR(fecha, 'YYYY-MM')" : "TO_CHAR(fecha, 'YYYY')";
+const M2_UNIDAD = '(o.ancho * o.alto / 1000000.0)';
+const KG_UNIDAD = '(o.kilos / NULLIF(o.cantidad, 0))';
+const ML_UNIDAD = '(2.0 * (o.ancho + o.alto) / 1000.0)';
 const validarFechas = (s) => (typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)) ? s : null;
 
-// ===== Produccion por estacion y periodo =====
-// Une el historico migrado de Access (fabricacion_historica) con la produccion
-// registrada en el sistema actual (cola_produccion_pasos.cantidad_real): una
-// sola verdad para los reportes, sin importar de donde venga el registro.
-router.get('/api/historico/produccion', canView, async (req, res, next) => {
+// Base comun: cada registro de produccion (historico Access + sistema actual)
+// con su orden, cliente, vendedor, familia/grupo del catalogo y tipo de entrega.
+const BASE_SQL = `
+    WITH base AS (
+        SELECT f.fecha AS fecha, f.unidades AS unidades,
+               ${M2_UNIDAD} * f.unidades AS m2,
+               ${KG_UNIDAD} * f.unidades AS kilos,
+               ${ML_UNIDAD} * f.unidades AS ml,
+               COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
+               COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
+               COALESCE(pc.familia, 'Sin familia') AS familia,
+               COALESCE(pc.grupo, 'Sin grupo') AS grupo,
+               COALESCE(NULLIF(TRIM(o.tipo_entrega), ''), NULLIF(TRIM(ped.ruta), ''), 'Sin dato') AS entrega
+        FROM fabricacion_historica f
+        JOIN (SELECT enlace_access, MIN(id) AS id FROM produccion_ordenes
+              WHERE es_historico = TRUE GROUP BY 1) eo ON eo.enlace_access = f.enlace
+        JOIN produccion_ordenes o ON o.id = eo.id
+        LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
+        LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
+        WHERE ($1::date IS NULL OR f.fecha >= $1) AND ($2::date IS NULL OR f.fecha <= $2)
+        UNION ALL
+        SELECT COALESCE(p.fecha_turno, p.hora_inicio::date), p.cantidad_real,
+               ${M2_UNIDAD} * p.cantidad_real,
+               ${KG_UNIDAD} * p.cantidad_real,
+               ${ML_UNIDAD} * p.cantidad_real,
+               COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, ''),
+               COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, ''),
+               COALESCE(pc.familia, 'Sin familia'),
+               COALESCE(pc.grupo, 'Sin grupo'),
+               COALESCE(NULLIF(TRIM(o.tipo_entrega), ''), NULLIF(TRIM(ped.ruta), ''), 'Sin dato')
+        FROM cola_produccion_pasos p
+        JOIN produccion_ordenes o ON o.id = p.orden_produccion_id
+        LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
+        LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
+        WHERE p.cantidad_real IS NOT NULL
+          AND ($1::date IS NULL OR COALESCE(p.fecha_turno, p.hora_inicio::date) >= $1)
+          AND ($2::date IS NULL OR COALESCE(p.fecha_turno, p.hora_inicio::date) <= $2)
+    )`;
+
+// ===== Datos agregados del dashboard =====
+// Una fila por (mes, grupo, familia, vendedor, entrega, cliente): el frontend
+// arma KPIs, grafico apilado, tabla de familias, vendedores, entregas y pie.
+router.get('/api/historico/dashboard', canView, async (req, res, next) => {
     try {
         const desde = validarFechas(req.query.desde);
         const hasta = validarFechas(req.query.hasta);
-        const g = grupoExpr(req.query.por);
-        const r = await query(`
-            WITH prod AS (
-                SELECT f.fecha AS fecha, COALESCE(e.nombre_estacion, f.maquina) AS estacion, f.unidades AS unidades
-                FROM fabricacion_historica f
-                LEFT JOIN estaciones_maestras e ON e.id = f.estacion_id
-                WHERE ($1::date IS NULL OR f.fecha >= $1) AND ($2::date IS NULL OR f.fecha <= $2)
-                UNION ALL
-                SELECT COALESCE(p.fecha_turno, p.hora_inicio::date), e.nombre_estacion, p.cantidad_real
-                FROM cola_produccion_pasos p
-                JOIN estaciones_maestras e ON e.id = p.estacion_id
-                WHERE p.cantidad_real IS NOT NULL
-                  AND ($1::date IS NULL OR COALESCE(p.fecha_turno, p.hora_inicio::date) >= $1)
-                  AND ($2::date IS NULL OR COALESCE(p.fecha_turno, p.hora_inicio::date) <= $2)
-            )
-            SELECT ${g} AS periodo, estacion,
-                   SUM(unidades)::int AS unidades, COUNT(*) AS registros
-            FROM prod
-            GROUP BY 1, 2
-            ORDER BY 1, 2`, [desde, hasta]);
-        res.json(r.rows);
+        const filtros = [];
+        const params = [desde, hasta];
+        const addFiltro = (campo, valor) => {
+            if (valor && String(valor).trim()) {
+                params.push(String(valor).trim());
+                filtros.push(`${campo} = $${params.length}`);
+            }
+        };
+        addFiltro('cliente', req.query.cliente);
+        addFiltro('familia', req.query.familia);
+        addFiltro('grupo', req.query.grupo);
+        addFiltro('vendedor', req.query.vendedor);
+        addFiltro('entrega', req.query.entrega);
+        const where = filtros.length ? ' WHERE ' + filtros.join(' AND ') : '';
+        const r = await query(`${BASE_SQL}
+            SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, grupo, familia, vendedor, entrega, cliente,
+                   SUM(unidades)::int AS unidades,
+                   ROUND(SUM(kilos)::numeric, 2) AS kilos,
+                   ROUND(SUM(m2)::numeric, 2) AS m2,
+                   ROUND(SUM(ml)::numeric, 2) AS ml
+            FROM base${where}
+            GROUP BY 1, 2, 3, 4, 5, 6`, params);
+        const dias = await query(`${BASE_SQL}
+            SELECT COUNT(DISTINCT fecha) AS dias, COUNT(DISTINCT mes) AS meses FROM (
+                SELECT fecha, TO_CHAR(fecha, 'YYYY-MM') AS mes FROM base${where}
+            ) t`, params);
+        res.json({ filas: r.rows, dias: Number(dias.rows[0].dias || 0), meses: Number(dias.rows[0].meses || 0) });
     } catch (e) { next(e); }
 });
 
-// ===== Entregas de producto terminado a bodega =====
-router.get('/api/historico/entregas', canView, async (req, res, next) => {
+// ===== Listas para los filtros del dashboard =====
+router.get('/api/historico/filtros', canView, async (req, res, next) => {
     try {
-        const desde = validarFechas(req.query.desde);
-        const hasta = validarFechas(req.query.hasta);
-        const g = grupoExpr(req.query.por);
-        const r = await query(`
-            SELECT ${g} AS periodo,
-                   SUM(cantidad)::int AS unidades, COUNT(*) AS registros
-            FROM producto_terminado_hist
-            WHERE ($1::date IS NULL OR fecha >= $1) AND ($2::date IS NULL OR fecha <= $2)
-            GROUP BY 1 ORDER BY 1`, [desde, hasta]);
-        res.json(r.rows);
-    } catch (e) { next(e); }
-});
-
-// ===== Mermas / reposiciones internas por causa =====
-// Incluye las migradas de Access y las que se registren en el sistema actual.
-router.get('/api/historico/mermas', canView, async (req, res, next) => {
-    try {
-        const desde = validarFechas(req.query.desde);
-        const hasta = validarFechas(req.query.hasta);
-        const g = grupoExpr(req.query.por).replace('fecha', 'created_at::date');
-        const r = await query(`
-            SELECT ${g} AS periodo, causa,
-                   SUM(cantidad)::int AS cantidad, COUNT(*) AS registros,
-                   ROUND(SUM(m2_mermados)::numeric, 2) AS m2
-            FROM mermas
-            WHERE ($1::date IS NULL OR created_at::date >= $1) AND ($2::date IS NULL OR created_at::date <= $2)
-            GROUP BY 1, 2
-            ORDER BY 1, 2`, [desde, hasta]);
-        res.json(r.rows);
+        const r = await query(`${BASE_SQL}
+            SELECT DISTINCT cliente, familia, grupo, vendedor, entrega FROM base`);
+        const cols = { clientes: new Set(), familias: new Set(), grupos: new Set(), vendedores: new Set(), entregas: new Set() };
+        for (const row of r.rows) {
+            if (row.cliente) cols.clientes.add(row.cliente);
+            if (row.familia) cols.familias.add(row.familia);
+            if (row.grupo) cols.grupos.add(row.grupo);
+            if (row.vendedor) cols.vendedores.add(row.vendedor);
+            if (row.entrega) cols.entregas.add(row.entrega);
+        }
+        res.json({
+            clientes: [...cols.clientes].sort(),
+            familias: [...cols.familias].sort(),
+            grupos: [...cols.grupos].sort(),
+            vendedores: [...cols.vendedores].sort(),
+            entregas: [...cols.entregas].sort()
+        });
     } catch (e) { next(e); }
 });
 
