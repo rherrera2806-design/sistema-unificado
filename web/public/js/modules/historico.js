@@ -14,10 +14,12 @@ App.registerModule('historico', {
     _mesSel: [],
     _metrica: 'kilos',
     _listas: { clientes: [], familias: [], grupos: [], vendedores: [], entregas: [] },
+    _coloresGrupo: {},
+    // Paleta fallback = mismos colores de Configuracion > Grupos
     _colores: {
-        'Arquitectura': '#7cb342', 'Carroceros': '#5b9bd5', 'Carrocería': '#5b9bd5',
-        'Laminado': '#1f2937', 'Laminado VM': '#8b5cf6', 'Termopanel': '#35c1f1',
-        'Termo Triple': '#22c55e', 'Servicios': '#f59e0b', 'Dvh': '#a78bfa',
+        'Arquitectura': '#22c55e', 'Carroceros': '#67e8f9', 'Carrocería': '#67e8f9',
+        'Laminado': '#1e293b', 'Laminado VM': '#f97316', 'Termopanel': '#1e3a8a',
+        'Termo Triple': '#0ea5e9', 'Servicios': '#fde047', 'Dvh': '#1e3a8a',
         'Sin grupo': '#cbd5e1', 'Otro': '#cbd5e1'
     },
 
@@ -82,6 +84,7 @@ App.registerModule('historico', {
             this._filas = datos.filas || [];
             this._diasPorMes = datos.dias_por_mes || [];
             this._porMP = datos.por_mp || [];
+            this._coloresGrupo = datos.colores || {};
             this._pintarFiltros();
             this._pintar();
         } catch (err) {
@@ -424,7 +427,7 @@ App.registerModule('historico', {
             </div>`;
     },
 
-    _col(g) { return this._colores[g] || this._colores['Otro']; },
+    _col(g) { return this._coloresGrupo[g] || this._colores[g] || this._colores['Otro']; },
     _num(n, dec) {
         return Number(n || 0).toLocaleString('es-CL', { minimumFractionDigits: dec || 0, maximumFractionDigits: dec || 0 });
     },

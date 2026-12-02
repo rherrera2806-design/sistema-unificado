@@ -106,7 +106,13 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
             JOIN materias_primas mp ON mp.id = rb.materia_prima_id
             ${where}
             GROUP BY 1, 2, 3, 4`, params);
-        res.json({ filas: r.rows, dias_por_mes: diasMes.rows, por_mp: mpRows.rows });
+        // Colores de los grupos: los DEFINIDOS en Configuracion > Grupos
+        // (produccion_capacidad_grupo.color) para que el dashboard use exactamente
+        // los mismos colores que el resto del sistema.
+        const colRes = await query('SELECT grupo, color FROM produccion_capacidad_grupo');
+        const colores = {};
+        for (const g of colRes.rows) if (g.color) colores[g.grupo] = g.color;
+        res.json({ filas: r.rows, dias_por_mes: diasMes.rows, por_mp: mpRows.rows, colores });
     } catch (e) { next(e); }
 });
 
