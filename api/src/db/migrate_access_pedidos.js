@@ -288,15 +288,20 @@ async function insertarLotes(client, sql, filas, tamLote, armarParams, sufijo = 
         );
         console.log(`Notas insertadas: ${insNotas}`);
 
-        // --- 4) KILOS estimados con receta BOM (m2 * espesor * 2.5) ---
+        // --- 4) KILOS estimados con receta BOM (m2 * espesor_efectivo * 2.5) ---
+        // El espesor efectivo es la SUMA de los espesores de todas las materias
+        // primas de la receta: un laminado de 2 vidrios pesa la suma de ambos
+        // (con solo la primera MP los compuestos pesaban ~10% menos de lo real).
         const updKilos = await client.query(`
-            UPDATE produccion_ordenes o SET kilos = ROUND((o.metros_cuadrados * mp.espesor_mm * 2.5)::numeric, 2)
-            FROM recetas_bom rb
-            JOIN materias_primas mp ON mp.id = rb.materia_prima_id
+            UPDATE produccion_ordenes o SET kilos = ROUND((o.metros_cuadrados * r.esp_total * 2.5)::numeric, 2)
+            FROM (
+                SELECT rb.codigo_sap_padre, SUM(mp.espesor_mm * COALESCE(rb.cantidad, 1)) AS esp_total
+                FROM recetas_bom rb
+                JOIN materias_primas mp ON mp.id = rb.materia_prima_id
+                GROUP BY 1
+            ) r
             WHERE o.es_historico = TRUE AND (o.kilos IS NULL OR o.kilos = 0)
-              AND LOWER(TRIM(rb.codigo_sap_padre)) = LOWER(TRIM(o.codigo_producto))
-              AND rb.id = (SELECT MIN(rb2.id) FROM recetas_bom rb2
-                           WHERE LOWER(TRIM(rb2.codigo_sap_padre)) = LOWER(TRIM(o.codigo_producto)))`);
+              AND LOWER(TRIM(r.codigo_sap_padre)) = LOWER(TRIM(o.codigo_producto))`);
         console.log(`Kilos calculados: ${updKilos.rowCount}`);
 
         // --- 5) Verificación ---

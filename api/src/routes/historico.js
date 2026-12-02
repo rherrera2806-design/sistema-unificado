@@ -13,43 +13,27 @@ const KG_UNIDAD = '(o.kilos / NULLIF(o.cantidad, 0))';
 const ML_UNIDAD = '(2.0 * (o.ancho + o.alto) / 1000.0)';
 const validarFechas = (s) => (typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)) ? s : null;
 
-// Base comun: cada registro de produccion (historico Access + sistema actual)
-// con su orden, cliente, vendedor, familia/grupo del catalogo y tipo de entrega.
+// Base comun: cada PARTE DE ENTREGA de producto terminado a bodega (es la base
+// del reporte KPI Fabricado) con su orden, cliente, vendedor, familia/grupo del
+// catalogo y tipo de entrega. Las 4 unidades se calculan por pieza de la orden.
 const BASE_SQL = `
     WITH base AS (
-        SELECT f.fecha AS fecha, f.unidades AS unidades,
-               ${M2_UNIDAD} * f.unidades AS m2,
-               ${KG_UNIDAD} * f.unidades AS kilos,
-               ${ML_UNIDAD} * f.unidades AS ml,
+        SELECT t.fecha AS fecha, t.cantidad AS unidades,
+               ${M2_UNIDAD} * t.cantidad AS m2,
+               ${KG_UNIDAD} * t.cantidad AS kilos,
+               ${ML_UNIDAD} * t.cantidad AS ml,
                COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
                COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
                COALESCE(pc.familia, 'Sin familia') AS familia,
                COALESCE(pc.grupo, 'Sin grupo') AS grupo,
                COALESCE(NULLIF(TRIM(o.tipo_entrega), ''), NULLIF(TRIM(ped.ruta), ''), 'Sin dato') AS entrega
-        FROM fabricacion_historica f
-        JOIN (SELECT enlace_access, MIN(id) AS id FROM produccion_ordenes
-              WHERE es_historico = TRUE GROUP BY 1) eo ON eo.enlace_access = f.enlace
-        JOIN produccion_ordenes o ON o.id = eo.id
+        FROM producto_terminado_hist t
+        LEFT JOIN (SELECT enlace_access, MIN(id) AS id FROM produccion_ordenes
+                   WHERE es_historico = TRUE GROUP BY 1) eo ON eo.enlace_access = t.enlace
+        LEFT JOIN produccion_ordenes o ON o.id = eo.id
         LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
         LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
-        WHERE ($1::date IS NULL OR f.fecha >= $1) AND ($2::date IS NULL OR f.fecha <= $2)
-        UNION ALL
-        SELECT COALESCE(p.fecha_turno, p.hora_inicio::date), p.cantidad_real,
-               ${M2_UNIDAD} * p.cantidad_real,
-               ${KG_UNIDAD} * p.cantidad_real,
-               ${ML_UNIDAD} * p.cantidad_real,
-               COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, ''),
-               COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, ''),
-               COALESCE(pc.familia, 'Sin familia'),
-               COALESCE(pc.grupo, 'Sin grupo'),
-               COALESCE(NULLIF(TRIM(o.tipo_entrega), ''), NULLIF(TRIM(ped.ruta), ''), 'Sin dato')
-        FROM cola_produccion_pasos p
-        JOIN produccion_ordenes o ON o.id = p.orden_produccion_id
-        LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
-        LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
-        WHERE p.cantidad_real IS NOT NULL
-          AND ($1::date IS NULL OR COALESCE(p.fecha_turno, p.hora_inicio::date) >= $1)
-          AND ($2::date IS NULL OR COALESCE(p.fecha_turno, p.hora_inicio::date) <= $2)
+        WHERE ($1::date IS NULL OR t.fecha >= $1) AND ($2::date IS NULL OR t.fecha <= $2)
     )`;
 
 // ===== Datos agregados del dashboard =====

@@ -27,8 +27,8 @@ App.registerModule('historico', {
         el.innerHTML = this._estilos() + `
             <div class="hb-hero">
                 <div>
-                    <h2>Power BI · Producción</h2>
-                    <p>Historia completa desde 2021 · las 4 unidades fundamentales: und · kg · m² · ml</p>
+                    <h2>Power BI · KPI Fabricado</h2>
+                    <p>Partes de entrega de producto terminado a bodega · las 4 unidades fundamentales: und · kg · m² · ml</p>
                 </div>
                 <div class="hb-fecha-range">
                     <input type="date" id="hbDesde" value="${this._f.desde}" class="hb-input">
@@ -37,6 +37,9 @@ App.registerModule('historico', {
                     <button class="hb-btn primary" onclick="App.modules.historico.cargar()">Actualizar</button>
                     <button class="hb-btn" onclick="App.modules.historico.limpiar()">Anular toda la selección</button>
                 </div>
+            </div>
+            <div class="hb-tabs">
+                <button class="hb-tab active">📊 KPI Fabricado</button>
             </div>
             <div class="hb-filtros">
                 <div class="hb-frow"><span class="hb-flbl">Año</span><div id="hbAnios" class="hb-chips"></div></div>
@@ -150,12 +153,27 @@ App.registerModule('historico', {
         const meses = new Set(filas.map(f => f.mes)).size || 1;
         const dias = new Set(filas.map(f => f.mes)).size; // aprox: meses con produccion
         const tons = tot.kilos / 1000;
+        // Comparacion anual (como el Power BI): ultimo ano del filtro vs anterior
+        const porAnio = {};
+        for (const f of filas) {
+            const a = (f.mes || '').slice(0, 4);
+            porAnio[a] = (porAnio[a] || 0) + Number(f.kilos || 0) / 1000;
+        }
+        const aniosOrd = Object.keys(porAnio).sort();
+        const anioFin = aniosOrd[aniosOrd.length - 1] || '';
+        const tonsAnio = porAnio[anioFin] || 0;
+        const tonsPrev = porAnio[String(Number(anioFin) - 1)] || 0;
+        const varPct = tonsPrev > 0 ? ((tonsAnio - tonsPrev) / tonsPrev) * 100 : null;
 
         body.innerHTML = `
             <div class="hb-grid">
                 <div class="hb-kpis">
                     ${this._kpi('📊', 'Tons. promedio mes', this._num(tons / meses, 1))}
-                    ${this._kpi('🏭', 'Tons. en el rango', this._num(tons, 1) + ' t')}
+                    <div class="hb-kpi"><div class="hb-kpi-icon">🏭</div><div>
+                        <div class="hb-kpi-lbl">Tons. ${escText(anioFin)}</div>
+                        <div class="hb-kpi-val">${this._num(tonsAnio, 1)}${varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'up' : 'down') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''}</div>
+                        ${tonsPrev ? '<div class="hb-kpi-sub">Tons. año pasado: ' + this._num(tonsPrev, 1) + '</div>' : ''}
+                    </div></div>
                     ${this._kpi('📦', 'Un promedio mes', this._num(tot.unidades / meses, 0))}
                     ${this._kpi('🧱', 'Media M² mes', this._num(tot.m2 / meses, 0))}
                     ${this._kpi('⚖', 'Tons. por día', this._num(tons / (this._dias || 1), 2))}
@@ -374,6 +392,13 @@ App.registerModule('historico', {
             .hb-kpi-icon{font-size:22px}
             .hb-kpi-lbl{font-size:9.5px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.4px}
             .hb-kpi-val{font-size:20px;font-weight:800;color:#0f172a;font-variant-numeric:tabular-nums}
+            .hb-kpi-sub{font-size:10px;color:#94a3b8;margin-top:2px;font-variant-numeric:tabular-nums}
+            .hb-var{font-size:12px;font-weight:800}
+            .hb-var.up{color:#16a34a}
+            .hb-var.down{color:#dc2626}
+            .hb-tabs{display:flex;gap:8px;margin-bottom:0}
+            .hb-tab{padding:10px 20px;border-radius:11px 11px 0 0;border:1px solid #e2e8f0;border-bottom:none;background:#f1f5f9;font-size:12px;font-weight:800;color:#64748b;cursor:pointer}
+            .hb-tab.active{background:#0f172a;color:#fff;border-color:#0f172a}
             .hb-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
             .hb-card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden}
             .hb-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 14px;border-bottom:1px solid #f1f5f9}
