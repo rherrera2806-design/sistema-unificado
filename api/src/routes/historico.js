@@ -5,8 +5,10 @@ const { requireAnyPerm } = require('../middleware/permisos');
 
 // Dashboard historico estilo Power BI: TODOS los indicadores con las 4
 // unidades fundamentales (unidades, kilos, m2, ml).
-const MOD = 'prod_reportes';
-const canView = requireAnyPerm(MOD);
+// Permiso PROPIO del modulo ('historico', creado automaticamente en el arbol
+// de permisos de usuarios). 'prod_reportes' se acepta tambien por compatibilidad
+// con los usuarios que ya tenian acceso a reportes.
+const canView = requireAnyPerm('historico', 'prod_reportes');
 
 const M2_UNIDAD = '(o.ancho * o.alto / 1000000.0)';
 const KG_UNIDAD = '(o.kilos / NULLIF(o.cantidad, 0))';

@@ -838,6 +838,10 @@ function renderSidebar() {
         ]}
     ];
 
+    // Expuesto para que otros modulos (ej: permisos de usuarios) incluyan
+    // AUTOMATICAMENTE cualquier modulo nuevo agregado al sidebar
+    window.SIDEBAR_LAYOUT = sections;
+
     sections.forEach(section => {
         if (!hasSection(section.key)) return;
         html += `<div class="nav-section" tabindex="0" role="button" onclick="toggleSection('${section.key}')"><span>${section.label}</span><span class="toggle-icon">▼</span></div>`;

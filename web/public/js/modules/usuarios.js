@@ -104,7 +104,36 @@ App.registerModule('usuarios', {
         { key: 'limpiar', label: 'Personalizado', desc: 'empezar de cero', limpiar: true }
     ],
 
+    // Los modulos NUEVOS del sidebar se agregan SOLOS al arbol de permisos:
+    // cualquier modulo agregado a la navegacion aparece aqui automaticamente,
+    // en su seccion y con su etiqueta, sin tener que tocar este archivo.
+    _completarArbol() {
+        try {
+            const layout = (typeof window !== 'undefined' && window.SIDEBAR_LAYOUT) || null;
+            if (!Array.isArray(layout)) return;
+            const keySeccion = {
+                asistencia: 'asistencia', atencion: 'atencion', costos: 'costeo',
+                instalaciones: 'instalaciones', inventario: 'inventario',
+                mantencion: 'mantencion', pedidos: 'pedidos', produccion: 'produccion',
+                reclamos: 'reclamos'
+            };
+            const definidos = new Set(this.SECTIONS.flatMap(s => s.subs.map(sub => sub.id)));
+            for (const sec of layout) {
+                const key = keySeccion[sec.key];
+                if (!key) continue;
+                const destino = this.SECTIONS.find(s => s.key === key);
+                if (!destino) continue;
+                for (const it of (sec.items || [])) {
+                    if (!it || !it.id || definidos.has(it.id)) continue;
+                    destino.subs.push({ id: it.id, label: it.label || it.id });
+                    definidos.add(it.id);
+                }
+            }
+        } catch (e) { /* el arbol manual sigue funcionando */ }
+    },
+
     async render() {
+        this._completarArbol();
         const el = document.getElementById('page-usuarios');
         el.innerHTML = this._estilos() + `
             <div class="us-hero">
