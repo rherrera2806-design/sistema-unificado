@@ -1971,6 +1971,13 @@ async function runMigrations() {
             await query('CREATE INDEX IF NOT EXISTS idx_fab_hist_fecha ON fabricacion_historica(fecha)');
             await query('CREATE INDEX IF NOT EXISTS idx_fab_hist_enlace ON fabricacion_historica(enlace)');
             await query('CREATE INDEX IF NOT EXISTS idx_pt_hist_fecha ON producto_terminado_hist(fecha)');
+            // Indices de rendimiento: con el historico migrado (~190k ordenes)
+            // la consulta de Produccion necesita estos indices para responder
+            await query('CREATE INDEX IF NOT EXISTS idx_ord_dup ON produccion_ordenes (codigo_producto, cliente, item_numero)');
+            await query('CREATE INDEX IF NOT EXISTS idx_ord_pedido ON produccion_ordenes (pedido_sap_id)');
+            await query('CREATE INDEX IF NOT EXISTS idx_ord_fecha_ing ON produccion_ordenes (fecha_ingreso_sap)');
+            await query('CREATE INDEX IF NOT EXISTS idx_ord_created ON produccion_ordenes (created_at)');
+            await query('CREATE INDEX IF NOT EXISTS idx_cola_orden ON cola_produccion_pasos (orden_produccion_id)');
             // Columnas nuevas de la migracion de pedidos (FIngreso y datos de obra)
             await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS fecha_ingreso_sap TIMESTAMP');
             await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS fecha_termino TIMESTAMP');

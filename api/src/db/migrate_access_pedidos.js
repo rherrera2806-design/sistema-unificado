@@ -131,7 +131,7 @@ async function insertarLotes(client, sql, filas, tamLote, armarParams, sufijo = 
         for (const e of E) {
             const numero = txt(e.OV);
             if (!numero) continue;
-            if (vistos.has(numero)) { dupAccess.push(numero); continue; }
+            if (vistos.has(numero)) { dupAccess.push(e); continue; }
             vistos.add(numero);
             pedidos.push({
                 numero,
@@ -167,6 +167,44 @@ async function insertarLotes(client, sql, filas, tamLote, armarParams, sufijo = 
                   p.oc, p.tipoOrden, p.ruta, p.ovRepo, p.falla, p.cargo, p.idAccess, true]
         );
         console.log(`Pedidos insertados: ${insPed} (saltados por existir/duplicados: ${dupAccess.length})`);
+
+        // --- 1b) COMPLETAR pedidos existentes con datos del Access ---
+        // Los pedidos que ya estaban cargados en VitroFlow TAMBIEN forman parte
+        // del historico: se completan sus datos (FIngreso, obra, zona, etc.)
+        // desde Access sin pisar los campos que ya tengan valor.
+        const completar = new Map();
+        for (const e of dupAccess) {
+            const n = txt(e.OV);
+            if (n && !completar.has(n)) completar.set(n, e);
+        }
+        const filasComp = [...completar.values()];
+        let comp = 0;
+        for (let i = 0; i < filasComp.length; i += 150) {
+            const lote = filasComp.slice(i, i + 150);
+            const params = [];
+            const values = lote.map((e) => {
+                const p = [txt(e.OV), fecha(e.FIngreso), fecha(e.FTermino), txt(e.Direccion) || null,
+                    txt(e.Comuna) || null, txt(e.Obra) || null, txt(e.Zona) || null, txt(e.OC) || null,
+                    txt(e['Tipo_Orden']) || null, txt(e.Ruta) || null, txt(e.OVrepo) || null,
+                    txt(e.Falla) || null, txt(e.Cargo) || null, num(e.Id_Pedidos)];
+                p.forEach(v => params.push(v));
+                return `(${p.map((_, k) => `$${params.length - p.length + k + 1}`).join(',')})`;
+            }).join(',');
+            const r = await client.query(`
+                UPDATE pedidos ped SET
+                    fecha_ingreso_sap = COALESCE(ped.fecha_ingreso_sap, NULLIF(v.fing, '')::timestamp),
+                    fecha_termino = COALESCE(ped.fecha_termino, NULLIF(v.fter, '')::timestamp),
+                    direccion = COALESCE(ped.direccion, v.dir), comuna = COALESCE(ped.comuna, v.com),
+                    obra = COALESCE(ped.obra, v.obra), zona = COALESCE(ped.zona, v.zona),
+                    oc = COALESCE(ped.oc, v.oc), tipo_orden = COALESCE(ped.tipo_orden, v.tipo),
+                    ruta = COALESCE(ped.ruta, v.ruta), ov_repo = COALESCE(ped.ov_repo, v.ovr),
+                    falla = COALESCE(ped.falla, v.falla), cargo = COALESCE(ped.cargo, v.cargo),
+                    id_access = COALESCE(ped.id_access, NULLIF(v.ida, '')::integer)
+                FROM (VALUES ${values}) AS v(num, fing, fter, dir, com, obra, zona, oc, tipo, ruta, ovr, falla, cargo, ida)
+                WHERE ped.numero_pedido = v.num AND COALESCE(ped.es_historico, FALSE) = FALSE`, params);
+            comp += r.rowCount;
+        }
+        console.log(`Pedidos existentes completados desde Access: ${comp}`);
 
         // --- 2) ÓRDENES (items) desde (D), cruzando (E) por Id_Pedidos ---
         const eMap = new Map();

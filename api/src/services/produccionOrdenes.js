@@ -64,7 +64,27 @@ const sincronizarEstadoOrden = async (ordenId) => {
     return estadoNuevo;
 };
 
-const getOrdenes = async () => {
+const getOrdenes = async (opts = {}) => {
+    // El historico migrado de Access es INFORMACION VALIDA (incluye pedidos
+    // hasta hoy) y NO se excluye. Para que la pagina responda con ~190k ordenes,
+    // por defecto se trae lo ACTIVO (no cerrado) + los ultimos 3 meses;
+    // ?desde=&hasta= amplian el rango. Maximo 5000 filas por respuesta.
+    const condiciones = [];
+    const paramsOrd = [];
+    const esFecha = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+    if (esFecha(opts.desde)) {
+        condiciones.push(`COALESCE(o.fecha_ingreso_sap, o.created_at) >= $${paramsOrd.length + 1}::date`);
+        paramsOrd.push(opts.desde);
+    }
+    if (esFecha(opts.hasta)) {
+        condiciones.push(`COALESCE(o.fecha_ingreso_sap, o.created_at) < ($${paramsOrd.length + 1}::date + 1)`);
+        paramsOrd.push(opts.hasta);
+    }
+    if (!condiciones.length) {
+        condiciones.push(`(o.estado_programacion NOT IN ('CERRADO','TERMINADO','MERMADO')
+            OR COALESCE(o.fecha_ingreso_sap, o.created_at) >= (CURRENT_DATE - INTERVAL '3 months'))`);
+    }
+    const whereOrd = 'WHERE ' + condiciones.join(' AND ');
     // vendedor_nombre: usa PRIMERO la columna guardada en la orden (se carga
     // desde el Excel de SAP, se edita a mano y viene del backfill de Pedidos)
     // y solo si está vacía cae al rescate en vivo desde Pedidos
@@ -110,9 +130,10 @@ const getOrdenes = async () => {
         FROM produccion_ordenes o
         LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
         LEFT JOIN usuarios u ON u.email = ped.vendedor
-        WHERE COALESCE(o.es_historico, FALSE) = FALSE
+        ${whereOrd}
         ORDER BY o.created_at DESC
-    `);
+        LIMIT 5000
+    `, paramsOrd);
     for (const row of result.rows) {
         // Sin estaciones repetidas por pasos partidos (registros parciales)
         row.estaciones = (row.estaciones || []).filter((v, i, a) => i === 0 || v !== a[i - 1]);

@@ -21,14 +21,16 @@ const esNumeroValido = (v) => v === undefined || v === null || v === '' || Numbe
 router.get('/api/produccion/dashboard', canView, asyncHandler(async (req, res) => {
     // Los pasos viven en cola_produccion_pasos (estado 'TERMINADO') y las
     // ordenes cerradas quedan con estado_programacion = 'CERRADO' (ver cerrarOrden).
-    // es_historico = TRUE es el historico migrado de Access (188k+ ordenes):
-    // se EXCLUYE del dashboard operativo para que la pagina responda.
-    const hist = "COALESCE(es_historico, FALSE) = FALSE";
+    // Mismo criterio que getOrdenes: lo ACTIVO + ultimos 3 meses. El historico
+    // migrado de Access cuenta como informacion valida (incluye pedidos hasta
+    // hoy) pero no se cargan 190k filas en el dashboard.
+    const criterio = "(estado_programacion NOT IN ('CERRADO','TERMINADO','MERMADO') OR COALESCE(fecha_ingreso_sap, created_at) >= (CURRENT_DATE - INTERVAL '3 months'))";
+    const criterioO = criterio.replace('estado_programacion', 'o.estado_programacion').replace('fecha_ingreso_sap', 'o.fecha_ingreso_sap').replace('created_at', 'o.created_at');
     const [total, pendientes, enProceso, completadas, totalPasos, pasosCompletados] = await Promise.all([
-        ordenes.query(`SELECT COUNT(*) as c FROM produccion_ordenes WHERE ${hist}`),
-        ordenes.query(`SELECT COUNT(*) as c FROM produccion_ordenes WHERE estado_programacion = 'PENDIENTE' AND ${hist}`),
-        ordenes.query(`SELECT COUNT(DISTINCT o.id) as c FROM produccion_ordenes o INNER JOIN cola_produccion_pasos p ON p.orden_produccion_id = o.id WHERE p.estado != 'PENDIENTE' AND o.estado_programacion != 'CERRADO' AND ${hist.replace('es_historico', 'o.es_historico')}`),
-        ordenes.query(`SELECT COUNT(*) as c FROM produccion_ordenes WHERE estado_programacion = 'CERRADO' AND ${hist}`),
+        ordenes.query(`SELECT COUNT(*) as c FROM produccion_ordenes WHERE ${criterio}`),
+        ordenes.query(`SELECT COUNT(*) as c FROM produccion_ordenes WHERE estado_programacion = 'PENDIENTE' AND ${criterio}`),
+        ordenes.query(`SELECT COUNT(DISTINCT o.id) as c FROM produccion_ordenes o INNER JOIN cola_produccion_pasos p ON p.orden_produccion_id = o.id WHERE p.estado != 'PENDIENTE' AND o.estado_programacion != 'CERRADO' AND ${criterioO}`),
+        ordenes.query(`SELECT COUNT(*) as c FROM produccion_ordenes WHERE estado_programacion = 'CERRADO' AND ${criterio}`),
         ordenes.query('SELECT COUNT(*) as c FROM cola_produccion_pasos'),
         ordenes.query("SELECT COUNT(*) as c FROM cola_produccion_pasos WHERE estado = 'TERMINADO'")
     ]);
@@ -43,7 +45,7 @@ router.get('/api/produccion/dashboard', canView, asyncHandler(async (req, res) =
 }));
 
 router.get('/api/produccion/ordenes', canView, asyncHandler(async (req, res) => {
-    res.json(await ordenes.getOrdenes());
+    res.json(await ordenes.getOrdenes({ desde: req.query.desde, hasta: req.query.hasta }));
 }));
 
 router.post('/api/produccion/ordenes', canCreate, asyncHandler(async (req, res) => {
@@ -87,7 +89,7 @@ router.delete('/api/produccion/ordenes/all', canDelete, requireAdmin, asyncHandl
     const result = await transaction(async ({ query }) => {
         await query('DELETE FROM cola_produccion_pasos WHERE orden_produccion_id IN (SELECT id FROM produccion_ordenes)');
         await query('DELETE FROM produccion_pasos WHERE orden_produccion_id IN (SELECT id FROM produccion_ordenes)');
-        const r = await query('DELETE FROM produccion_ordenes');
+        const r = await query('DELETE FROM produccion_ordenes WHERE COALESCE(es_historico, FALSE) = FALSE');
         return r.rowCount;
     });
     res.json({ ok: true, eliminadas: result });
