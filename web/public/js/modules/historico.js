@@ -218,8 +218,8 @@ App.registerModule('historico', {
                     </div></div>
                     ${this._kpi('📦', 'Un promedio mes', this._num(tot.unidades / meses, 0))}
                     ${this._kpi('🧱', 'Media M² mes', this._num(tot.m2 / meses, 0))}
-                    ${this._kpi('⚖', 'Tons. por día', this._num(tons / (this._dias || 1), 2))}
-                    ${this._kpi('📅', 'Cant. de días', this._num(this._dias, 0))}
+                    ${this._kpi('⚖', 'Tons. por día', this._num(tons / (dias || 1), 2))}
+                    ${this._kpi('📅', 'Cant. de días', this._num(dias, 0))}
                 </div>
                 <div class="hb-main">
                     ${this._graficoMeses(filas)}
