@@ -1953,6 +1953,44 @@ async function runMigrations() {
                 await query(`INSERT INTO bodega_carros (codigo, tipo) VALUES ($1, $2) ON CONFLICT (codigo) DO NOTHING`, [codigo, codigo.startsWith('A-') ? 'atril' : 'carro']);
             }
         });
+        // HISTORICO migrado desde Access (SYSPROD): fabricacion por estacion y
+        // entregas de producto terminado. Tablas propias para que los flujos
+        // operativos (cola, recrear pasos) no toquen el historico.
+        await bloque('historico_access', async () => {
+            await query(`CREATE TABLE IF NOT EXISTS fabricacion_historica (
+                id SERIAL PRIMARY KEY, parte_id INTEGER, fecha DATE, turno VARCHAR(20),
+                maquina VARCHAR(100), estacion_id INTEGER, operador VARCHAR(150),
+                hr_inicio TIME, hr_termino TIME, ov VARCHAR(30), item INTEGER,
+                unidades INTEGER DEFAULT 0, hr_ingreso TIMESTAMP, enlace VARCHAR(50),
+                es_historico BOOLEAN DEFAULT TRUE, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
+            await query(`CREATE TABLE IF NOT EXISTS producto_terminado_hist (
+                id SERIAL PRIMARY KEY, parte_id INTEGER, fecha DATE, hora TIMESTAMP,
+                responsable VARCHAR(100), atril VARCHAR(50), ov VARCHAR(30), item INTEGER,
+                cantidad INTEGER DEFAULT 0, enlace VARCHAR(50),
+                es_historico BOOLEAN DEFAULT TRUE, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
+            await query('CREATE INDEX IF NOT EXISTS idx_fab_hist_fecha ON fabricacion_historica(fecha)');
+            await query('CREATE INDEX IF NOT EXISTS idx_fab_hist_enlace ON fabricacion_historica(enlace)');
+            await query('CREATE INDEX IF NOT EXISTS idx_pt_hist_fecha ON producto_terminado_hist(fecha)');
+            // Columnas nuevas de la migracion de pedidos (FIngreso y datos de obra)
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS fecha_ingreso_sap TIMESTAMP');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS fecha_termino TIMESTAMP');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS direccion TEXT');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS comuna TEXT');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS obra TEXT');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS zona TEXT');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS oc TEXT');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS tipo_orden TEXT');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS observacion TEXT');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS ruta TEXT');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS ov_repo TEXT');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS falla TEXT');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS cargo TEXT');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS id_access INTEGER');
+            await query('ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS es_historico BOOLEAN DEFAULT FALSE');
+            await query('ALTER TABLE produccion_ordenes ADD COLUMN IF NOT EXISTS procesos_plan VARCHAR(50)');
+            await query('ALTER TABLE produccion_ordenes ADD COLUMN IF NOT EXISTS enlace_access VARCHAR(50)');
+            await query('ALTER TABLE produccion_ordenes ADD COLUMN IF NOT EXISTS es_historico BOOLEAN DEFAULT FALSE');
+        });
     });
 }
 
