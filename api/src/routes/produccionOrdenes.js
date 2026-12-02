@@ -20,12 +20,15 @@ const esNumeroValido = (v) => v === undefined || v === null || v === '' || Numbe
 
 router.get('/api/produccion/dashboard', canView, asyncHandler(async (req, res) => {
     // Los pasos viven en cola_produccion_pasos (estado 'TERMINADO') y las
-    // ordenes cerradas quedan con estado_programacion = 'CERRADO' (ver cerrarOrden)
+    // ordenes cerradas quedan con estado_programacion = 'CERRADO' (ver cerrarOrden).
+    // es_historico = TRUE es el historico migrado de Access (188k+ ordenes):
+    // se EXCLUYE del dashboard operativo para que la pagina responda.
+    const hist = "COALESCE(es_historico, FALSE) = FALSE";
     const [total, pendientes, enProceso, completadas, totalPasos, pasosCompletados] = await Promise.all([
-        ordenes.query('SELECT COUNT(*) as c FROM produccion_ordenes'),
-        ordenes.query("SELECT COUNT(*) as c FROM produccion_ordenes WHERE estado_programacion = 'PENDIENTE'"),
-        ordenes.query("SELECT COUNT(DISTINCT o.id) as c FROM produccion_ordenes o INNER JOIN cola_produccion_pasos p ON p.orden_produccion_id = o.id WHERE p.estado != 'PENDIENTE' AND o.estado_programacion != 'CERRADO'"),
-        ordenes.query("SELECT COUNT(*) as c FROM produccion_ordenes WHERE estado_programacion = 'CERRADO'"),
+        ordenes.query(`SELECT COUNT(*) as c FROM produccion_ordenes WHERE ${hist}`),
+        ordenes.query(`SELECT COUNT(*) as c FROM produccion_ordenes WHERE estado_programacion = 'PENDIENTE' AND ${hist}`),
+        ordenes.query(`SELECT COUNT(DISTINCT o.id) as c FROM produccion_ordenes o INNER JOIN cola_produccion_pasos p ON p.orden_produccion_id = o.id WHERE p.estado != 'PENDIENTE' AND o.estado_programacion != 'CERRADO' AND ${hist.replace('es_historico', 'o.es_historico')}`),
+        ordenes.query(`SELECT COUNT(*) as c FROM produccion_ordenes WHERE estado_programacion = 'CERRADO' AND ${hist}`),
         ordenes.query('SELECT COUNT(*) as c FROM cola_produccion_pasos'),
         ordenes.query("SELECT COUNT(*) as c FROM cola_produccion_pasos WHERE estado = 'TERMINADO'")
     ]);

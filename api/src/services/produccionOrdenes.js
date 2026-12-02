@@ -110,6 +110,7 @@ const getOrdenes = async () => {
         FROM produccion_ordenes o
         LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
         LEFT JOIN usuarios u ON u.email = ped.vendedor
+        WHERE COALESCE(o.es_historico, FALSE) = FALSE
         ORDER BY o.created_at DESC
     `);
     for (const row of result.rows) {

@@ -223,7 +223,11 @@ router.get('/api/pedidos', canView, async (req, res, next) => {
             }
         }
         const where = condiciones.length ? ' WHERE ' + condiciones.join(' AND ') : '';
-        const result = await query(joinQuery + where + ' ORDER BY p.fecha_subida DESC', params);
+        // Limite de seguridad: con el historico migrado de Access la tabla tiene
+        // ~57k pedidos y el JSON completo colgaba el navegador. Por defecto se
+        // listan los 10.000 mas recientes (?limite=N lo ajusta, max 50.000).
+        const limite = Math.min(Math.max(Number(req.query.limite) || 10000, 1), 50000);
+        const result = await query(joinQuery + where + ` ORDER BY p.fecha_subida DESC LIMIT ${limite}`, params);
         res.json(result.rows);
     } catch (e) { next(e); }
 });
