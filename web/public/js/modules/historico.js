@@ -235,18 +235,18 @@ App.registerModule('historico', {
         const meses = new Set(filas.map(f => f.mes)).size || 1;
         const dias = this._diasFiltrados();
         const tons = tot.kilos / 1000;
-        // Comparacion anual (como el Power BI): anio mas reciente del filtro vs
-        // el anterior - se calcula SIN los chips de mes para que cuadre siempre
+        // Tons. año: TOTAL del rango filtrado (chips de año/mes + selects) y la
+        // comparacion contra el MISMO periodo del año anterior (si filtra Ene-Nov
+        // de 2026, compara contra Ene-Nov de 2025).
         const anioSel = this._anios.length
             ? [...this._anios].sort().slice(-1)[0]
             : (this._filas.map(f => (f.mes || '').slice(0, 4)).sort().slice(-1)[0] || '');
-        const porAnio = {};
-        for (const f of this._filas) {
-            const a = (f.mes || '').slice(0, 4);
-            porAnio[a] = (porAnio[a] || 0) + Number(f.kilos || 0) / 1000;
-        }
-        const tonsAnio = porAnio[anioSel] || 0;
-        const tonsPrev = porAnio[String(Number(anioSel) - 1)] || 0;
+        const tonsAnio = tons;
+        const tonsPrev = (this._anios.length <= 1) ? this._filas.filter(f => {
+            if ((f.mes || '').slice(0, 4) !== String(Number(anioSel) - 1)) return false;
+            if (this._mesSel.length && !this._mesSel.includes(Number((f.mes || '').slice(5, 7)))) return false;
+            return true;
+        }).reduce((s, f) => s + Number(f.kilos || 0), 0) / 1000 : 0;
         const varPct = tonsPrev > 0 ? ((tonsAnio - tonsPrev) / tonsPrev) * 100 : null;
 
         body.innerHTML = `
@@ -254,9 +254,9 @@ App.registerModule('historico', {
                 <div class="hb-kpis">
                     ${this._kpi('📊', 'Tons. promedio mes', this._num(tons / meses, 1))}
                     <div class="hb-kpi"><div class="hb-kpi-icon">🏭</div><div>
-                        <div class="hb-kpi-lbl">Tons. ${escText(anioSel)}</div>
+                        <div class="hb-kpi-lbl">Tons. año</div>
                         <div class="hb-kpi-val">${this._num(tonsAnio, 1)}${varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'up' : 'down') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''}</div>
-                        ${tonsPrev ? '<div class="hb-kpi-sub">Tons. año pasado: ' + this._num(tonsPrev, 1) + '</div>' : ''}
+                        ${tonsPrev ? '<div class="hb-kpi-sub">Año pasado (mismo periodo): ' + this._num(tonsPrev, 1) + '</div>' : ''}
                     </div></div>
                     ${this._kpi('📦', 'Un promedio mes', this._num(tot.unidades / meses, 0))}
                     ${this._kpi('🧱', 'Media M² mes', this._num(tot.m2 / meses, 0))}
