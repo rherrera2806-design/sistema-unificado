@@ -32,13 +32,35 @@ const rutaDesdePlan = (procesosPlan) => {
 
 const getPasos = async (ordenId) => {
     const result = await query(`
-        SELECT p.*, e.nombre_estacion, e.orden_secuencia_defecto
+        SELECT p.*, e.nombre_estacion, e.orden_secuencia_defecto,
+               m.nombre AS maquina_nombre,
+               TO_CHAR(p.fecha_turno, 'DD-MM-YYYY') as fecha_fmt,
+               TO_CHAR(COALESCE(p.hora_inicio, p.fecha_turno), 'DD-MM-YYYY HH24:MI') as ingreso_fmt,
+               TO_CHAR(p.hora_inicio, 'HH24:MI') as hr_ini_fmt,
+               TO_CHAR(p.hora_fin, 'HH24:MI') as hr_fin_fmt
         FROM cola_produccion_pasos p
         LEFT JOIN estaciones_maestras e ON p.estacion_id = e.id
+        LEFT JOIN produccion_maquinas m ON m.id = p.maquina_id
         WHERE p.orden_produccion_id = $1
-        ORDER BY p.orden_secuencia
+        ORDER BY p.orden_secuencia, p.id
     `, [ordenId]);
-    if (result.rows.length > 0) return result.rows;
+    if (result.rows.length > 0) {
+        // TRAZABILIDAD de la orden normal: cada fila de cola (incluidos los
+        // registros parciales) se muestra como registro con fecha/hora, maquina,
+        // operador y unidades producidas.
+        for (const r of result.rows) {
+            r.registros = (r.hora_inicio || r.hora_fin || r.maquina_nombre || r.operario_nombre || r.operario_email)
+                ? [{
+                    fecha_fmt: r.fecha_fmt, ingreso_fmt: r.ingreso_fmt,
+                    maquina: r.maquina_nombre || null, turno: r.turno || null,
+                    operador: r.operario_nombre || r.operario_email || null,
+                    hr_ini_fmt: r.hr_ini_fmt, hr_fin_fmt: r.hr_fin_fmt,
+                    unidades: r.cantidad_real != null ? Number(r.cantidad_real) : null
+                }]
+                : [];
+        }
+        return result.rows;
+    }
     // Orden HISTORICA migrada de Access: sus pasos no viven en la cola
     // operativa. Se arma la ruta desde procesos_plan ("C-P-F-T") y a cada
     // proceso se le pegan sus REGISTROS REALES de fabricacion (fecha, hora,

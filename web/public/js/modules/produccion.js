@@ -649,7 +649,9 @@ App.registerModule('produccion', {
             // muestra solo el ÚLTIMO registro por estación/secuencia
             const pasosUnicos = Object.values((Array.isArray(pasos) ? pasos : []).reduce((acc, p) => {
                 const k = p.orden_secuencia + '|' + p.estacion_id;
-                if (!acc[k] || Number(p.id) > Number(acc[k].id)) acc[k] = p;
+                if (!acc[k]) acc[k] = Object.assign({}, p, { registros: [] });
+                else if (Number(p.id) > Number(acc[k].id)) acc[k] = Object.assign({}, p, { registros: acc[k].registros });
+                (p.registros || []).forEach(r => acc[k].registros.push(r));
                 return acc;
             }, {})).sort((a, b) => Number(a.orden_secuencia) - Number(b.orden_secuencia));
             const todasEstaciones = await estacionesRes.json();
@@ -685,7 +687,7 @@ App.registerModule('produccion', {
                         ${r.turno ? '<span class="t">' + escText(r.turno) + '</span>' : ''}
                         ${r.operador ? '<span class="op">' + escText(r.operador) + '</span>' : ''}
                         ${r.hr_ini_fmt && r.hr_fin_fmt ? '<span class="hh">' + escText(r.hr_ini_fmt) + '-' + escText(r.hr_fin_fmt) + '</span>' : ''}
-                        <span class="un">${this._fmt(r.unidades, 0)} und</span>
+                        ${r.unidades != null ? '<span class="un">' + this._fmt(r.unidades, 0) + ' und</span>' : ''}
                     </div>`).join('')}`).join('')
 
             document.getElementById('poDrawer').innerHTML = `
