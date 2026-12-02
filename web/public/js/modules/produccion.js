@@ -686,7 +686,7 @@ App.registerModule('produccion', {
                         ${r.operador ? '<span class="op">' + escText(r.operador) + '</span>' : ''}
                         ${r.hr_ini_fmt && r.hr_fin_fmt ? '<span class="hh">' + escText(r.hr_ini_fmt) + '-' + escText(r.hr_fin_fmt) + '</span>' : ''}
                         <span class="un">${this._fmt(r.unidades, 0)} und</span>
-                    </div>`).join('')}`).join('')}
+                    </div>`).join('')}`).join('')
 
             document.getElementById('poDrawer').innerHTML = `
                 <div class="po-dr-head">
