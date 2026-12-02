@@ -90,7 +90,7 @@ function mapEstacion(texto) {
     if (t.includes('templado') || t.includes('horno')) return 7;
     if (t.includes('perf') || t.includes('taladro') || t.includes('mecanizado')) return 4;
     if ((t.includes('pulido') && t.includes('cnc')) || t.includes('cnc glassman') || t.includes('cnc denver')) return 17;
-    if (t.includes('rect')) return 2;
+    if (t.includes('rect')) return t.includes('deway') ? 18 : 2; // Deway = carroceria
     if (t.includes('radio') || t.includes('pulpo') || t.includes('huincha') || t.includes('somaca') || t === 'pulido') return 3;
     if (t.includes('pintado') && (t.includes('car') || t.includes('carroc'))) return 12;
     if (t.includes('pintado')) return 6;
