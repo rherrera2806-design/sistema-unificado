@@ -8,14 +8,14 @@ const ESTADOS_PASO_VALIDOS = ['PENDIENTE', 'EN_PROCESO', 'PAUSADO', 'TERMINADO',
 const RUTA_LETRAS = {
     C: 'Corte', P: 'Pulido', F: 'Perforado', D: 'Destaje', S: 'Pintado',
     T: 'Templado', A: 'Armado', L: 'Laminado', R: 'Radio', G: 'Pulido huincha',
-    M: 'Mecanizado', V: 'Vaciado', N: 'Perforado CNC'
+    M: 'Pulido manual', V: 'Ventana', N: 'Pulido CNC'
 };
 // La misma ruta vista como estaciones de VitroFlow (para filtros)
 const RUTA_ESTACIONES = {
     C: 'Corte', P: 'Pulido Rectilinea Arq', F: 'Mecanizado', D: 'Mecanizado',
     S: 'Pintado Arq', T: 'Templado', A: 'Armado', L: 'Laminado VM',
-    R: 'Radio o Pulido Manual', G: 'Radio o Pulido Manual', M: 'Mecanizado',
-    V: 'Mecanizado', N: 'Mecanizado'
+    R: 'Radio o Pulido Manual', G: 'Radio o Pulido Manual', M: 'Radio o Pulido Manual',
+    V: 'Ventana', N: 'Pulido CNC'
 };
 const rutaDesdePlan = (procesosPlan) => {
     if (!procesosPlan) return [];
