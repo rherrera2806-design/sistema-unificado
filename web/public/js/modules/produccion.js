@@ -553,7 +553,7 @@ App.registerModule('produccion', {
                 + '<td><strong>' + escText(o.codigo_padre || o.codigo_producto || '-') + '</strong></td>'
                 + '<td class="c-desc">' + escText(o.nombre_codigo_padre || o.descripcion || '—') + '</td>'
                 + '<td><strong>' + escText(o.codigo_producto) + '</strong> '
-                + (o.es_compuesto ? '<span class="po-bom">BOM</span>' : '<span class="po-sinbom" title="Sin receta BOM">SIN BOM</span>')
+                + (o.es_compuesto ? '<span class="po-bom">BOM</span>' : (o.es_historico ? '<span class="po-historico" title="Orden histórica migrada de Access">HISTÓRICO</span>' : '<span class="po-sinbom" title="Sin receta BOM">SIN BOM</span>'))
                 + '<div class="sub2">' + escText(o.nombre_mp || '—') + '</div></td>'
                 + '<td>' + this._fmt(o.ancho, 0) + ' × ' + this._fmt(o.alto, 0) + ' mm</td>'
                 + '<td class="num"><span class="po-cant" title="Click para editar" onclick="event.stopPropagation();App.modules.produccion.showEditCantidad(' + o.id + ')">' + this._fmt(o.cantidad || 1, 0) + '</span></td>'
@@ -693,7 +693,7 @@ App.registerModule('produccion', {
                 <div class="po-dr-body">
                     <div class="po-dr-sec">Datos de la orden</div>
                     <div class="po-dr-grid">
-                        <div class="po-kv"><div class="k">Código</div><div class="v">${escText(o.codigo_producto)} ${o.es_compuesto ? '<span class="po-bom">BOM</span>' : '<span class="po-sinbom">SIN BOM</span>'}</div></div>
+                        <div class="po-kv"><div class="k">Código</div><div class="v">${escText(o.codigo_producto)} ${o.es_compuesto ? '<span class="po-bom">BOM</span>' : (o.es_historico ? '<span class="po-historico">HISTÓRICO</span>' : '<span class="po-sinbom">SIN BOM</span>')}</div></div>
                         <div class="po-kv" style="grid-column:1/-1"><div class="k">Código SAP / Descripción</div><div class="v">${o.codigo_padre ? escText(o.codigo_padre) + ' · ' : ''}${escText(o.descripcion || o.nombre_mp || '—')}</div></div>
                         <div class="po-kv"><div class="k">Dimensiones</div><div class="v">${this._fmt(o.ancho, 0)} × ${this._fmt(o.alto, 0)} mm</div></div>
                         <div class="po-kv"><div class="k">Vendedor <span style="font-weight:400;color:#94a3b8;font-size:10px">(click para editar)</span></div><div class="v" id="poVend_${o.id}" style="cursor:pointer${o.vendedor_nombre ? '' : ';color:#d97706'}" title="Click para editar el vendedor" onclick="App.modules.produccion.editVendedor(${o.id})">${o.vendedor_nombre ? escText(o.vendedor_nombre) : '—  Asignar vendedor'}</div></div>
@@ -1645,6 +1645,7 @@ App.registerModule('produccion', {
 
             .po-bom{font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background:#ede9fe;color:#7c3aed}
             .po-sinbom{font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background:#fee2e2;color:#dc2626}
+            .po-historico{font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background:#e0e7ff;color:#3730a3}
 
             .po-st{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:20px;font-size:10px;font-weight:700;white-space:nowrap}
             .s-pend{background:#fef3c7;color:#b45309}
