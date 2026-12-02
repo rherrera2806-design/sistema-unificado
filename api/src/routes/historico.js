@@ -51,7 +51,9 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
         const addFiltro = (campo, valor) => {
             if (valor && String(valor).trim()) {
                 params.push(String(valor).trim());
-                filtros.push(`${campo} = $${params.length}`);
+                // Comparacion SIN distinguir mayusculas/espacios: "Carla Zuñiga"
+                // debe encontrar tambien "CARLA ZUÑIGA" y "Carla  Zuñiga "
+                filtros.push(`LOWER(TRIM(${campo})) = LOWER(TRIM($${params.length}))`);
             }
         };
         addFiltro('cliente', req.query.cliente);
@@ -117,25 +119,18 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
 });
 
 // ===== Listas para los filtros del dashboard =====
+// Devuelve cada valor con su conteo: el frontend unifica los que solo difieren
+// en mayusculas/espacios y muestra la variante mas frecuente como etiqueta
+// ("CARLA ZUÑIGA" y "Carla Zuñiga" son la misma persona).
 router.get('/api/historico/filtros', canView, async (req, res, next) => {
     try {
         const r = await query(`${BASE_SQL}
-            SELECT DISTINCT cliente, familia, grupo, vendedor, entrega FROM base`, [null, null]);
-        const cols = { clientes: new Set(), familias: new Set(), grupos: new Set(), vendedores: new Set(), entregas: new Set() };
-        for (const row of r.rows) {
-            if (row.cliente) cols.clientes.add(row.cliente);
-            if (row.familia) cols.familias.add(row.familia);
-            if (row.grupo) cols.grupos.add(row.grupo);
-            if (row.vendedor) cols.vendedores.add(row.vendedor);
-            if (row.entrega) cols.entregas.add(row.entrega);
-        }
-        res.json({
-            clientes: [...cols.clientes].sort(),
-            familias: [...cols.familias].sort(),
-            grupos: [...cols.grupos].sort(),
-            vendedores: [...cols.vendedores].sort(),
-            entregas: [...cols.entregas].sort()
-        });
+            SELECT 'cliente' AS campo, cliente AS valor, COUNT(*) AS n FROM base GROUP BY cliente
+            UNION ALL SELECT 'familia', familia, COUNT(*) FROM base GROUP BY familia
+            UNION ALL SELECT 'grupo', grupo, COUNT(*) FROM base GROUP BY grupo
+            UNION ALL SELECT 'vendedor', vendedor, COUNT(*) FROM base GROUP BY vendedor
+            UNION ALL SELECT 'entrega', entrega, COUNT(*) FROM base GROUP BY entrega`, [null, null]);
+        res.json({ items: r.rows });
     } catch (e) { next(e); }
 });
 

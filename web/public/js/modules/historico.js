@@ -76,15 +76,39 @@ App.registerModule('historico', {
         try {
             const [datos, listas] = await Promise.all([
                 fetch('/api/historico/dashboard?' + q).then(r => r.json()),
-                Object.keys(this._listas).some(k => this._listas[k].length)
-                    ? Promise.resolve(null)
-                    : fetch('/api/historico/filtros').then(r => r.json())
+                this._canon ? Promise.resolve(null) : fetch('/api/historico/filtros').then(r => r.json())
             ]);
-            if (listas) this._listas = Object.assign({ clientes: [], familias: [], grupos: [], vendedores: [], entregas: [] }, listas);
-            this._filas = datos.filas || [];
+            if (listas && listas.items) {
+                // UNIFICAR valores que solo difieren en mayusculas/espacios:
+                // "CARLA ZUÑIGA", "Carla Zuñiga" y "CaROLINA JARA"/"Carolina Jara"
+                // son lo mismo - la etiqueta visible es la variante mas frecuente.
+                const campos = ['cliente', 'familia', 'grupo', 'vendedor', 'entrega'];
+                const canon = {};
+                for (const c of campos) canon[c] = {};
+                for (const it of listas.items) {
+                    const crudo = String(it.valor || '').trim();
+                    const k = crudo.toLowerCase();
+                    const prev = canon[it.campo] && canon[it.campo][k];
+                    if (!prev || Number(it.n) > Number(prev.n)) canon[it.campo][k] = { etiqueta: crudo, n: Number(it.n) };
+                }
+                this._canon = canon;
+                const lista = {};
+                for (const c of campos) lista[c] = Object.values(canon[c]).map(x => x.etiqueta).filter(Boolean).sort();
+                this._listas = lista;
+            }
+            const norm = (campo, v) => {
+                const k = String(v || '').trim().toLowerCase();
+                return (this._canon && this._canon[campo] && this._canon[campo][k]) ? this._canon[campo][k].etiqueta : v;
+            };
+            this._filas = (datos.filas || []).map(f => Object.assign({}, f, {
+                cliente: norm('cliente', f.cliente), familia: norm('familia', f.familia),
+                grupo: norm('grupo', f.grupo), vendedor: norm('vendedor', f.vendedor),
+                entrega: norm('entrega', f.entrega)
+            }));
             this._diasPorMes = datos.dias_por_mes || [];
             this._porMP = datos.por_mp || [];
-            this._coloresGrupo = datos.colores || {};
+            this._coloresGrupo = {};
+            for (const k of Object.keys(datos.colores || {})) this._coloresGrupo[k.trim().toLowerCase()] = datos.colores[k];
             this._pintarFiltros();
             this._pintar();
         } catch (err) {
@@ -104,11 +128,11 @@ App.registerModule('historico', {
             const el = document.getElementById(id);
             if (el) el.innerHTML = '<option value="">' + el.options[0].text + '</option>' + (lista || []).map(v => `<option value="${escText(v)}" ${sel === v ? 'selected' : ''}>${escText(v)}</option>`).join('');
         };
-        setOpts('hbCliente', this._listas.clientes, this._f.cliente);
-        setOpts('hbFamilia', this._listas.familias, this._f.familia);
-        setOpts('hbGrupo', this._listas.grupos, this._f.grupo);
-        setOpts('hbVendedor', this._listas.vendedores, this._f.vendedor);
-        setOpts('hbEntrega', this._listas.entregas, this._f.entrega);
+        setOpts('hbCliente', this._listas.cliente, this._f.cliente);
+        setOpts('hbFamilia', this._listas.familia, this._f.familia);
+        setOpts('hbGrupo', this._listas.grupo, this._f.grupo);
+        setOpts('hbVendedor', this._listas.vendedor, this._f.vendedor);
+        setOpts('hbEntrega', this._listas.entrega, this._f.entrega);
         ['hbCliente:cliente', 'hbFamilia:familia', 'hbGrupo:grupo', 'hbVendedor:vendedor', 'hbEntrega:entrega'].forEach(par => {
             const [id, campo] = par.split(':');
             const el = document.getElementById(id);
@@ -427,7 +451,13 @@ App.registerModule('historico', {
             </div>`;
     },
 
-    _col(g) { return this._coloresGrupo[g] || this._colores[g] || this._colores['Otro']; },
+    _col(g) {
+        const k = String(g || '').trim().toLowerCase();
+        if (this._coloresGrupo[k]) return this._coloresGrupo[k];
+        if (this._colores[g]) return this._colores[g];
+        const fk = Object.keys(this._colores).find(x => x.toLowerCase() === k);
+        return fk ? this._colores[fk] : this._colores['Otro'];
+    },
     _num(n, dec) {
         return Number(n || 0).toLocaleString('es-CL', { minimumFractionDigits: dec || 0, maximumFractionDigits: dec || 0 });
     },
