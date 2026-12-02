@@ -26,7 +26,10 @@ const BASE_SQL = `
                COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
                COALESCE(pc.familia, 'Sin familia') AS familia,
                COALESCE(pc.grupo, 'Sin grupo') AS grupo,
-               COALESCE(NULLIF(TRIM(o.tipo_entrega), ''), NULLIF(TRIM(ped.ruta), ''), 'Sin dato') AS entrega
+               -- Tipo de entrega REAL: primero la ruta del pedido (Despacho/Retira
+               -- del Access) - el tipo_entrega de la orden muchas veces quedo con
+               -- el default 'Despacho' y tapaba los pedidos de RETIRA.
+               COALESCE(NULLIF(TRIM(ped.ruta), ''), NULLIF(TRIM(o.tipo_entrega), ''), 'Sin dato') AS entrega
         FROM producto_terminado_hist t
         LEFT JOIN (SELECT enlace_access, MIN(id) AS id FROM produccion_ordenes
                    WHERE es_historico = TRUE GROUP BY 1) eo ON eo.enlace_access = t.enlace
@@ -65,11 +68,45 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
                    ROUND(SUM(ml)::numeric, 2) AS ml
             FROM base${where}
             GROUP BY 1, 2, 3, 4, 5, 6`, params);
-        const dias = await query(`${BASE_SQL}
-            SELECT COUNT(DISTINCT fecha) AS dias, COUNT(DISTINCT mes) AS meses FROM (
-                SELECT fecha, TO_CHAR(fecha, 'YYYY-MM') AS mes FROM base${where}
-            ) t`, params);
-        res.json({ filas: r.rows, dias: Number(dias.rows[0].dias || 0), meses: Number(dias.rows[0].meses || 0) });
+        // Dias CON entrega por mes (no aditivos entre grupos): el frontend suma
+        // los dias de los meses filtrados para los KPIs de dias y tons/dia.
+        const diasMes = await query(`${BASE_SQL}
+            SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, COUNT(DISTINCT fecha) AS dias
+            FROM base${where} GROUP BY 1 ORDER BY 1`, params);
+        // CONSUMO DE MATERIA PRIMA (receta BOM): cada entrega se descompone en
+        // las MP de la receta de su codigo. kilos_mp = m2 * espesor_mp * cantidad
+        // receta * 2.5 (la suma por MP = los kilos totales del producto).
+        const mpRows = await query(`
+            WITH base AS (
+                SELECT t.fecha AS fecha, t.cantidad AS unidades,
+                       (o.ancho * o.alto / 1000000.0) * t.cantidad AS m2,
+                       (2.0 * (o.ancho + o.alto) / 1000.0) * t.cantidad AS ml,
+                       COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
+                       COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
+                       COALESCE(pc.familia, 'Sin familia') AS familia,
+                       COALESCE(pc.grupo, 'Sin grupo') AS grupo,
+                       COALESCE(NULLIF(TRIM(ped.ruta), ''), NULLIF(TRIM(o.tipo_entrega), ''), 'Sin dato') AS entrega,
+                       o.codigo_producto AS codigo_producto
+                FROM producto_terminado_hist t
+                LEFT JOIN (SELECT enlace_access, MIN(id) AS id FROM produccion_ordenes
+                           WHERE es_historico = TRUE GROUP BY 1) eo ON eo.enlace_access = t.enlace
+                LEFT JOIN produccion_ordenes o ON o.id = eo.id
+                LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
+                LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
+                WHERE ($1::date IS NULL OR t.fecha >= $1) AND ($2::date IS NULL OR t.fecha <= $2)
+            )
+            SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, mp.codigo_mp AS mp, mp.nombre AS mp_nombre,
+                   mp.espesor_mm AS espesor,
+                   SUM(b.unidades)::int AS unidades,
+                   ROUND(SUM(b.m2)::numeric, 2) AS m2,
+                   ROUND(SUM(b.m2 * mp.espesor_mm * COALESCE(rb.cantidad, 1) * 2.5)::numeric, 2) AS kilos,
+                   ROUND(SUM(b.ml)::numeric, 2) AS ml
+            FROM base b
+            JOIN recetas_bom rb ON LOWER(TRIM(rb.codigo_sap_padre)) = LOWER(TRIM(b.codigo_producto))
+            JOIN materias_primas mp ON mp.id = rb.materia_prima_id
+            ${where}
+            GROUP BY 1, 2, 3, 4`, params);
+        res.json({ filas: r.rows, dias_por_mes: diasMes.rows, por_mp: mpRows.rows });
     } catch (e) { next(e); }
 });
 

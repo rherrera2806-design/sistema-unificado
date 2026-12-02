@@ -80,8 +80,8 @@ App.registerModule('historico', {
             ]);
             if (listas) this._listas = Object.assign({ clientes: [], familias: [], grupos: [], vendedores: [], entregas: [] }, listas);
             this._filas = datos.filas || [];
-            this._dias = datos.dias || 0;
-            this._meses = datos.meses || 0;
+            this._diasPorMes = datos.dias_por_mes || [];
+            this._porMP = datos.por_mp || [];
             this._pintarFiltros();
             this._pintar();
         } catch (err) {
@@ -137,6 +137,19 @@ App.registerModule('historico', {
         });
     },
 
+    // Dias CON entrega de los meses filtrados (los chips de ano/mes aplican)
+    _diasFiltrados() {
+        let d = 0;
+        for (const r of (this._diasPorMes || [])) {
+            const anio = (r.mes || '').slice(0, 4);
+            const mes = Number((r.mes || '').slice(5, 7));
+            if (this._anios.length && !this._anios.includes(anio)) continue;
+            if (this._mesSel.length && !this._mesSel.includes(mes)) continue;
+            d += Number(r.dias || 0);
+        }
+        return d;
+    },
+
     _pintar() {
         const body = document.getElementById('hbBody');
         if (!body) return;
@@ -151,18 +164,20 @@ App.registerModule('historico', {
             tot.ml += Number(f.ml || 0);
         }
         const meses = new Set(filas.map(f => f.mes)).size || 1;
-        const dias = new Set(filas.map(f => f.mes)).size; // aprox: meses con produccion
+        const dias = this._diasFiltrados();
         const tons = tot.kilos / 1000;
-        // Comparacion anual (como el Power BI): ultimo ano del filtro vs anterior
+        // Comparacion anual (como el Power BI): anio mas reciente del filtro vs
+        // el anterior - se calcula SIN los chips de mes para que cuadre siempre
+        const anioSel = this._anios.length
+            ? [...this._anios].sort().slice(-1)[0]
+            : (this._filas.map(f => (f.mes || '').slice(0, 4)).sort().slice(-1)[0] || '');
         const porAnio = {};
-        for (const f of filas) {
+        for (const f of this._filas) {
             const a = (f.mes || '').slice(0, 4);
             porAnio[a] = (porAnio[a] || 0) + Number(f.kilos || 0) / 1000;
         }
-        const aniosOrd = Object.keys(porAnio).sort();
-        const anioFin = aniosOrd[aniosOrd.length - 1] || '';
-        const tonsAnio = porAnio[anioFin] || 0;
-        const tonsPrev = porAnio[String(Number(anioFin) - 1)] || 0;
+        const tonsAnio = porAnio[anioSel] || 0;
+        const tonsPrev = porAnio[String(Number(anioSel) - 1)] || 0;
         const varPct = tonsPrev > 0 ? ((tonsAnio - tonsPrev) / tonsPrev) * 100 : null;
 
         body.innerHTML = `
@@ -189,6 +204,7 @@ App.registerModule('historico', {
                         </div>
                         <div class="hb-col">
                             ${this._pieGrupos(filas)}
+                            ${this._tablaMP()}
                         </div>
                     </div>
                 </div>
@@ -362,6 +378,52 @@ App.registerModule('historico', {
             </div>`;
     },
 
+    // ---------- Consumo de materia prima (receta BOM) ----------
+    _mpFiltradas() {
+        return (this._porMP || []).filter(f => {
+            const anio = (f.mes || '').slice(0, 4);
+            const mes = Number((f.mes || '').slice(5, 7));
+            if (this._anios.length && !this._anios.includes(anio)) return false;
+            if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
+            return true;
+        });
+    },
+    _tablaMP() {
+        const filas = this._mpFiltradas();
+        if (!filas.length) return '';
+        const mapa = {};
+        for (const f of filas) {
+            const k = (f.mp || '?') + ' · ' + (f.mp_nombre || '') + (f.espesor ? ' · ' + Number(f.espesor) + 'mm' : '');
+            if (!mapa[k]) mapa[k] = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
+            mapa[k].unidades += Number(f.unidades || 0);
+            mapa[k].kilos += Number(f.kilos || 0);
+            mapa[k].m2 += Number(f.m2 || 0);
+            mapa[k].ml += Number(f.ml || 0);
+        }
+        const mps = Object.keys(mapa).sort((a, b) => mapa[b].kilos - mapa[a].kilos).slice(0, 20);
+        const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
+        Object.values(mapa).forEach(v => { tot.unidades += v.unidades; tot.kilos += v.kilos; tot.m2 += v.m2; tot.ml += v.ml; });
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Consumo de materia prima</span><span class="hb-sub2">las 4 unidades · por receta BOM</span></div>
+                <div class="hb-table-wrap"><table class="hb-table">
+                    <thead><tr><th class="sticky">M.prima</th><th>Tons</th><th>Un</th><th>M²</th><th>ml</th></tr></thead>
+                    <tbody>
+                        ${mps.map(k => `<tr>
+                            <td class="sticky name" title="${escText(k)}">${escText(k)}</td>
+                            <td><b>${this._num(mapa[k].kilos / 1000, 1)}</b></td>
+                            <td>${this._num(mapa[k].unidades, 0)}</td>
+                            <td>${this._num(mapa[k].m2, 0)}</td>
+                            <td>${this._num(mapa[k].ml, 0)}</td>
+                        </tr>`).join('')}
+                        <tr class="total-row"><td class="sticky">Total</td>
+                            <td>${this._num(tot.kilos / 1000, 1)}</td><td>${this._num(tot.unidades, 0)}</td>
+                            <td>${this._num(tot.m2, 0)}</td><td>${this._num(tot.ml, 0)}</td></tr>
+                    </tbody>
+                </table></div>
+            </div>`;
+    },
+
     _col(g) { return this._colores[g] || this._colores['Otro']; },
     _num(n, dec) {
         return Number(n || 0).toLocaleString('es-CL', { minimumFractionDigits: dec || 0, maximumFractionDigits: dec || 0 });
@@ -403,6 +465,7 @@ App.registerModule('historico', {
             .hb-card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden}
             .hb-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 14px;border-bottom:1px solid #f1f5f9}
             .hb-card-title{font-size:11px;font-weight:800;color:#0f172a;text-transform:uppercase;letter-spacing:.6px}
+            .hb-sub2{font-size:9.5px;color:#94a3b8;font-weight:600}
             .hb-chart{padding:14px 16px 10px}
             .hb-bars{display:flex;align-items:flex-end;gap:10px;height:260px;overflow-x:auto;padding-bottom:4px}
             .hb-bar-col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;flex:1;min-width:38px;height:100%}
