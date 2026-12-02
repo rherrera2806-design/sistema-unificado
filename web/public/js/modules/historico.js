@@ -27,7 +27,7 @@ App.registerModule('historico', {
         el.innerHTML = this._estilos() + `
             <div class="hb-hero">
                 <div>
-                    <h2>Histórico · Dashboard de Producción</h2>
+                    <h2>Power BI · Producción</h2>
                     <p>Historia completa desde 2021 · las 4 unidades fundamentales: und · kg · m² · ml</p>
                 </div>
                 <div class="hb-fecha-range">
@@ -75,7 +75,7 @@ App.registerModule('historico', {
                     ? Promise.resolve(null)
                     : fetch('/api/historico/filtros').then(r => r.json())
             ]);
-            if (listas) this._listas = listas;
+            if (listas) this._listas = Object.assign({ clientes: [], familias: [], grupos: [], vendedores: [], entregas: [] }, listas);
             this._filas = datos.filas || [];
             this._dias = datos.dias || 0;
             this._meses = datos.meses || 0;
@@ -96,7 +96,7 @@ App.registerModule('historico', {
         if (mcont) mcont.innerHTML = nombres.map((n, i) => `<button class="hb-chip ${this._mesSel.includes(i + 1) ? 'on' : ''}" onclick="App.modules.historico.toggleMes(${i + 1})">${n}</button>`).join('');
         const setOpts = (id, lista, sel) => {
             const el = document.getElementById(id);
-            if (el) el.innerHTML = '<option value="">' + el.options[0].text + '</option>' + lista.map(v => `<option value="${escText(v)}" ${sel === v ? 'selected' : ''}>${escText(v)}</option>`).join('');
+            if (el) el.innerHTML = '<option value="">' + el.options[0].text + '</option>' + (lista || []).map(v => `<option value="${escText(v)}" ${sel === v ? 'selected' : ''}>${escText(v)}</option>`).join('');
         };
         setOpts('hbCliente', this._listas.clientes, this._f.cliente);
         setOpts('hbFamilia', this._listas.familias, this._f.familia);

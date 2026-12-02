@@ -93,7 +93,7 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
 router.get('/api/historico/filtros', canView, async (req, res, next) => {
     try {
         const r = await query(`${BASE_SQL}
-            SELECT DISTINCT cliente, familia, grupo, vendedor, entrega FROM base`);
+            SELECT DISTINCT cliente, familia, grupo, vendedor, entrega FROM base`, [null, null]);
         const cols = { clientes: new Set(), familias: new Set(), grupos: new Set(), vendedores: new Set(), entregas: new Set() };
         for (const row of r.rows) {
             if (row.cliente) cols.clientes.add(row.cliente);
