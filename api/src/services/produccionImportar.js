@@ -15,6 +15,43 @@ const prioridadDesdeTipoVenta = (texto) => {
 // espacios: "V4761", "v4761 " y "V4761" deben encontrar la misma receta.
 const ck = (codigo) => String(codigo || '').trim().toLowerCase();
 
+// ============ FECHA DE LA OV (FIngreso en SAP) ============
+// La fecha en que se GENERA la OV en SAP. Antes solo se miraba la columna
+// "fecha_creacion/fecha" y si el Excel traia "FIngreso" se perdia; ademas el
+// string crudo "04-01-2022" podia interpretarse mal en Postgres (MDY = 1 de
+// abril). Se busca por prioridad y se normaliza SIEMPRE a yyyy-mm-dd.
+const normKey = (s) => String(s || '').toLowerCase().replace(/[\s._]/g, '');
+const pickFecha = (row) => {
+    const prioridad = ['fingreso', 'fechaingreso', 'fechacreacion', 'fechagenov', 'fechageneracion', 'fecha'];
+    const map = {};
+    for (const k of Object.keys(row)) map[normKey(k)] = row[k];
+    for (const p of prioridad) {
+        const v = map[p];
+        if (v != null && String(v).trim() !== '') return v;
+    }
+    return '';
+};
+const parseFechaSap = (valor) => {
+    if (valor == null || valor === '') return null;
+    if (valor instanceof Date && !isNaN(valor)) return valor.toISOString().slice(0, 10);
+    const s = String(valor).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    const m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
+    if (m) {
+        let dia = Number(m[1]), mes = Number(m[2]);
+        const anio = m[3].length === 2 ? '20' + m[3] : m[3];
+        if (dia > 12 && mes <= 12) { /* ok: dd-mm-yyyy */ }
+        else if (mes > 12 && dia <= 12) { const t = dia; dia = mes; mes = t; }
+        return `${anio}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+    }
+    const n = Number(s);
+    if (Number.isFinite(n) && n > 20000 && n < 80000) {
+        return new Date(Date.UTC(1899, 11, 30) + n * 86400000).toISOString().slice(0, 10);
+    }
+    const d = new Date(s);
+    return isNaN(d) ? null : d.toISOString().slice(0, 10);
+};
+
 const cargarDatosMaestros = async () => {
     const [estacionesRes, familiasRes, reglasRes, recetasBomRes, materiasRes, oldRecetasRes] = await Promise.all([
         query('SELECT * FROM estaciones_maestras WHERE activa = TRUE'),
@@ -137,7 +174,7 @@ const mergearFilas = (rows) => {
                 tipo_venta: String(row['tipo de venta'] || row['tipo_de_venta'] || row['TipoVenta'] || row['TIPO VENTA'] || row['TIPO_DE_VENTA'] || 'Normal').trim(),
                 nivel_prioridad: prioridadDesdeTipoVenta(row['tipo de venta'] || row['tipo_de_venta'] || row['TipoVenta'] || row['TIPO VENTA'] || row['TIPO_DE_VENTA'] || 'Normal'),
                 familia_codigo: String(row['familia'] || row['Familia'] || row['FAMILIA'] || row['grupo'] || row['Grupo'] || '').trim(),
-                fecha_creacion: String(row['fecha_creacion'] || row['FechaCreacion'] || row['fecha'] || row['Fecha'] || '').trim() || new Date().toISOString(),
+                fecha_creacion: parseFechaSap(pickFecha(row)) || new Date().toISOString().slice(0, 10),
                 nota: String(row['nota'] || row['Nota'] || row['NOTA'] || row['observacion'] || row['Observacion'] || '').trim() || null,
                 posicion: String(row['posicion'] || row['Posicion'] || row['POSICION'] || row['position'] || '').trim() || null,
                 orden_compra: String(row['orden de compra'] || row['orden_compra'] || row['OrdenCompra'] || row['ORDEN DE COMPRA'] || row['OC'] || row['oc'] || row['O/C'] || row['o/c'] || '').trim() || null,

@@ -58,14 +58,14 @@ const explosionBOM = async (r, recetaBomMap, materiaPrimaMap, materiasPrimas, fa
             `INSERT INTO produccion_ordenes (pedido_sap_id, cliente, vendedor, codigo_producto, descripcion, ancho, alto, metros_cuadrados,
              es_compuesto, bom_padre_id, tipo_venta, item_numero, cantidad, familia_id, codigo_padre,
              costo_hh, costo_energia, costo_materia_prima, costo_total_estimado, precio_unitario_sap, margen_estimado,
-             nota, posicion, orden_compra, tipo_entrega, kilos, created_at, mecanizado_operaciones, reglas_extras_json, espesor_mm, nivel_prioridad)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30) RETURNING id`,
+             nota, posicion, orden_compra, tipo_entrega, kilos, created_at, mecanizado_operaciones, reglas_extras_json, espesor_mm, nivel_prioridad, fecha_ingreso_sap)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31) RETURNING id`,
             [r.pedido, r.cliente, r.vendedor || null, mp.codigo_mp, mp.nombre || r.descripcion, r.ancho, r.alto, m2,
              comp.id, r.tipo_venta, r.item, Math.round(Number(r.cantidad) || 1), familia?.id || null, r.codigo,
              costo_hh, costo_energia, costo_mp_total, costo_total, r.precio_unitario, margen,
              r.nota, r.posicion, r.orden_compra, r.tipo_entrega, kilosHijo,
              r.fecha_creacion || new Date().toISOString(), mecanizadoOperaciones || null,
-             JSON.stringify(reglasExtras), espesorMM, Number(r.nivel_prioridad) || 1]
+             JSON.stringify(reglasExtras), espesorMM, Number(r.nivel_prioridad) || 1, r.fecha_creacion || new Date().toISOString()]
         );
         const ordenId = result.rows[0].id;
         // RUTA POR PIEZA: si la fila del BOM define sus propios procesos, manda
@@ -99,14 +99,14 @@ const crearOrdenSimple = async (r, familia, estacionesFinales, m2, resultados, m
         `INSERT INTO produccion_ordenes (pedido_sap_id, cliente, vendedor, codigo_producto, descripcion, ancho, alto, metros_cuadrados,
          es_compuesto, tipo_venta, item_numero, cantidad, familia_id, codigo_padre,
          costo_hh, costo_energia, costo_materia_prima, costo_total_estimado, precio_unitario_sap, margen_estimado,
-         nota, posicion, orden_compra, tipo_entrega, kilos, created_at, mecanizado_operaciones, reglas_extras_json, espesor_mm, nivel_prioridad)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,FALSE,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29) RETURNING id`,
+         nota, posicion, orden_compra, tipo_entrega, kilos, created_at, mecanizado_operaciones, reglas_extras_json, espesor_mm, nivel_prioridad, fecha_ingreso_sap)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,FALSE,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30) RETURNING id`,
         [r.pedido, r.cliente, r.vendedor || null, r.codigo, r.descripcion, r.ancho, r.alto, m2,
          r.tipo_venta, r.item, r.cantidad, familia?.id || null, r.codigo,
          costo_hh, costo_energia, 0, costo_total, r.precio_unitario, margen,
          r.nota, r.posicion, r.orden_compra, r.tipo_entrega, Number(r.kilos || 0),
          r.fecha_creacion || new Date().toISOString(), mecanizadoOperaciones || null,
-         JSON.stringify(reglasExtras), espesorMM, Number(r.nivel_prioridad) || 1]
+         JSON.stringify(reglasExtras), espesorMM, Number(r.nivel_prioridad) || 1, r.fecha_creacion || new Date().toISOString()]
     );
     const ordenId = result.rows[0].id;
     for (let s = 0; s < estacionesFinales.length; s++) {
