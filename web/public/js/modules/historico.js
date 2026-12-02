@@ -43,15 +43,19 @@ App.registerModule('historico', {
             <div class="hb-tabs">
                 <button class="hb-tab active">📊 KPI Fabricado</button>
             </div>
-            <div class="hb-filtros">
+            <div class="hb-filtros" id="hbFiltros">
+                <div class="hb-filtros-head">
+                    <span class="hb-filtros-title">Filtros</span>
+                    <button class="hb-filtros-toggle" id="hbFiltrosBtn" onclick="App.modules.historico.toggleFiltros()">▲ Ocultar</button>
+                </div>
                 <div class="hb-frow"><span class="hb-flbl">Año</span><div id="hbAnios" class="hb-chips"></div></div>
                 <div class="hb-frow"><span class="hb-flbl">Mes</span><div id="hbMeses" class="hb-chips"></div></div>
                 <div class="hb-frow selects">
-                    <select id="hbCliente" class="hb-select"><option value="">Cliente</option></select>
-                    <select id="hbFamilia" class="hb-select"><option value="">Familia</option></select>
-                    <select id="hbGrupo" class="hb-select"><option value="">Grupo</option></select>
-                    <select id="hbVendedor" class="hb-select"><option value="">Vendedor</option></select>
-                    <select id="hbEntrega" class="hb-select"><option value="">Tipo entrega</option></select>
+                    ${this._comboHtml('cliente', 'Buscar cliente...')}
+                    ${this._comboHtml('familia', 'Buscar familia...')}
+                    ${this._comboHtml('grupo', 'Buscar grupo...')}
+                    ${this._comboHtml('vendedor', 'Buscar vendedor...')}
+                    ${this._comboHtml('entrega', 'Buscar tipo entrega...')}
                 </div>
             </div>
             <div id="hbBody"><div class="hb-loading">Cargando histórico...</div></div>`;
@@ -105,7 +109,6 @@ App.registerModule('historico', {
                 grupo: norm('grupo', f.grupo), vendedor: norm('vendedor', f.vendedor),
                 entrega: norm('entrega', f.entrega)
             }));
-            this._diasPorMes = datos.dias_por_mes || [];
             this._porMP = datos.por_mp || [];
             this._coloresGrupo = {};
             for (const k of Object.keys(datos.colores || {})) this._coloresGrupo[k.trim().toLowerCase()] = datos.colores[k];
@@ -116,7 +119,47 @@ App.registerModule('historico', {
         }
     },
 
-    // ---------- Filtros ----------
+    // ---------- Combos con buscador de texto libre (contiene) ----------
+    _comboHtml(campo, ph) {
+        return `<div class="hb-combo">
+            <input id="hbC_${campo}" class="hb-combo-input" placeholder="${ph}" autocomplete="off"
+                value="${escText(this._f[campo] || '')}"
+                oninput="App.modules.historico.comboInput('${campo}')"
+                onfocus="App.modules.historico.comboInput('${campo}')"
+                onblur="setTimeout(function(){var c=document.getElementById('hbl_${campo}'); if(c) c.style.display='none';},180)"
+                onkeydown="if(event.key==='Enter'){event.preventDefault();App.modules.historico.comboEnter('${campo}');}">
+            <div class="hb-combo-list" id="hbl_${campo}"></div>
+        </div>`;
+    },
+    _comboEl(campo) { return document.getElementById('hbC_' + campo); },
+    comboInput(campo) {
+        const el = this._comboEl(campo);
+        const cont = document.getElementById('hbl_' + campo);
+        if (!el || !cont) return;
+        const texto = el.value.trim().toLowerCase();
+        // Si borro el texto, se limpia el filtro
+        if (!texto) {
+            if (this._f[campo]) { this._f[campo] = ''; this._pintar(); }
+        }
+        const lista = (this._listas[campo] || []).filter(v => v.toLowerCase().includes(texto)).slice(0, 60);
+        cont.innerHTML = (lista.length
+            ? lista.map(v => `<div class="hb-combo-opt" onmousedown="App.modules.historico.comboElegir('${campo}','${String(v).replace(/'/g, "\\'")}')" title="${escText(v)}">${escText(v)}</div>`).join('')
+            : '<div class="hb-combo-opt dim">Sin coincidencias</div>');
+        cont.style.display = 'block';
+    },
+    comboEnter(campo) {
+        const cont = document.getElementById('hbl_' + campo);
+        const primera = cont && cont.querySelector('.hb-combo-opt:not(.dim)');
+        if (primera) this.comboElegir(campo, primera.textContent);
+    },
+    comboElegir(campo, valor) {
+        const el = this._comboEl(campo);
+        if (el) el.value = valor;
+        this._f[campo] = valor;
+        const cont = document.getElementById('hbl_' + campo);
+        if (cont) cont.style.display = 'none';
+        this._pintar();
+    },
     _pintarFiltros() {
         const anios = [...new Set(this._filas.map(f => f.mes ? f.mes.slice(0, 4) : ''))].filter(Boolean).sort();
         const cont = document.getElementById('hbAnios');
@@ -124,20 +167,6 @@ App.registerModule('historico', {
         const mcont = document.getElementById('hbMeses');
         const nombres = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
         if (mcont) mcont.innerHTML = nombres.map((n, i) => `<button class="hb-chip ${this._mesSel.includes(i + 1) ? 'on' : ''}" onclick="App.modules.historico.toggleMes(${i + 1})">${n}</button>`).join('');
-        const setOpts = (id, lista, sel) => {
-            const el = document.getElementById(id);
-            if (el) el.innerHTML = '<option value="">' + el.options[0].text + '</option>' + (lista || []).map(v => `<option value="${escText(v)}" ${sel === v ? 'selected' : ''}>${escText(v)}</option>`).join('');
-        };
-        setOpts('hbCliente', this._listas.cliente, this._f.cliente);
-        setOpts('hbFamilia', this._listas.familia, this._f.familia);
-        setOpts('hbGrupo', this._listas.grupo, this._f.grupo);
-        setOpts('hbVendedor', this._listas.vendedor, this._f.vendedor);
-        setOpts('hbEntrega', this._listas.entrega, this._f.entrega);
-        ['hbCliente:cliente', 'hbFamilia:familia', 'hbGrupo:grupo', 'hbVendedor:vendedor', 'hbEntrega:entrega'].forEach(par => {
-            const [id, campo] = par.split(':');
-            const el = document.getElementById(id);
-            if (el) el.onchange = () => { this._f[campo] = el.value; this._pintar(); };
-        });
     },
     toggleAnio(a) {
         const i = this._anios.indexOf(a);
@@ -150,6 +179,14 @@ App.registerModule('historico', {
         if (i >= 0) this._mesSel.splice(i, 1); else this._mesSel.push(m);
         this._pintarFiltros();
         this._pintar();
+    },
+    toggleFiltros() {
+        const cont = document.getElementById('hbFiltros');
+        const btn = document.getElementById('hbFiltrosBtn');
+        if (!cont) return;
+        const oculto = cont.classList.toggle('collapsed');
+        cont.querySelectorAll('.hb-frow').forEach(f => { f.style.display = oculto ? 'none' : ''; });
+        if (btn) btn.textContent = oculto ? '▼ Mostrar' : '▲ Ocultar';
     },
     setMetrica(m) { this._metrica = m; this._pintar(); },
 
@@ -164,15 +201,20 @@ App.registerModule('historico', {
         });
     },
 
-    // Dias CON entrega de los meses filtrados (los chips de ano/mes aplican)
+    // Dias CON entrega de los meses filtrados (los chips de ano/mes aplican).
+    // Cada fila trae los dias de su mes (dias_mes): se suma 1 vez por mes.
     _diasFiltrados() {
+        const porMes = {};
+        for (const f of this._filas) {
+            if (!porMes[f.mes]) porMes[f.mes] = Number(f.dias_mes || 0);
+        }
         let d = 0;
-        for (const r of (this._diasPorMes || [])) {
-            const anio = (r.mes || '').slice(0, 4);
-            const mes = Number((r.mes || '').slice(5, 7));
+        for (const mes of Object.keys(porMes)) {
+            const anio = mes.slice(0, 4);
+            const m = Number(mes.slice(5, 7));
             if (this._anios.length && !this._anios.includes(anio)) continue;
-            if (this._mesSel.length && !this._mesSel.includes(mes)) continue;
-            d += Number(r.dias || 0);
+            if (this._mesSel.length && !this._mesSel.includes(m)) continue;
+            d += porMes[mes];
         }
         return d;
     },
@@ -279,7 +321,12 @@ App.registerModule('historico', {
                                     ${grupos.map(g => {
                                         const v = d.porGrupo[g] || 0;
                                         if (!v) return '';
-                                        return `<div class="hb-seg" style="flex:${v};background:${this._col(g)}" title="${escText(g)}: ${this._num(v, 1)}${unidadFmt[metrica]}"></div>`;
+                                        // Valor visible dentro del segmento (como el Power BI original)
+                                        const altoPx = (v / max) * 235;
+                                        const mostrar = altoPx >= 17;
+                                        return `<div class="hb-seg" style="flex:${v};background:${this._col(g)}" title="${escText(g)}: ${this._num(v, 1)}${unidadFmt[metrica]}">
+                                            ${mostrar ? '<span class="hb-seg-val" style="color:' + this._textoSeg(this._col(g)) + '">' + this._num(v, v >= 100 ? 0 : 1) + '</span>' : ''}
+                                        </div>`;
                                     }).join('')}
                                 </div>
                                 <div class="hb-bar-lbl">${m.slice(5)}/${m.slice(2, 4)}</div>
@@ -458,6 +505,12 @@ App.registerModule('historico', {
         const fk = Object.keys(this._colores).find(x => x.toLowerCase() === k);
         return fk ? this._colores[fk] : this._colores['Otro'];
     },
+    // Texto blanco sobre colores oscuros y oscuro sobre claros (legibilidad)
+    _textoSeg(hex) {
+        const h = String(hex || '#999').replace('#', '');
+        const r = parseInt(h.slice(0, 2), 16) || 0, g = parseInt(h.slice(2, 4), 16) || 0, b = parseInt(h.slice(4, 6), 16) || 0;
+        return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#1f2937' : '#ffffff';
+    },
     _num(n, dec) {
         return Number(n || 0).toLocaleString('es-CL', { minimumFractionDigits: dec || 0, maximumFractionDigits: dec || 0 });
     },
@@ -480,6 +533,14 @@ App.registerModule('historico', {
             .hb-chip{padding:6px 13px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;font-size:11px;font-weight:700;color:#475569;cursor:pointer}
             .hb-chip.on{background:#0f172a;color:#fff;border-color:#0f172a}
             .hb-select{padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:11.5px;color:#334155;background:#fff;min-width:130px}
+            .hb-combo{position:relative;min-width:170px;flex:1;max-width:260px}
+            .hb-combo-input{width:100%;padding:9px 12px;border:1px solid #e2e8f0;border-radius:8px;font-size:11.5px;color:#334155;background:#fff}
+            .hb-combo-input:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+            .hb-combo-list{display:none;position:absolute;top:100%;left:0;right:0;z-index:60;background:#fff;border:1px solid #e2e8f0;border-radius:8px;margin-top:4px;max-height:260px;overflow-y:auto;box-shadow:0 12px 28px rgba(15,23,42,.16)}
+            .hb-combo-opt{padding:8px 12px;font-size:11.5px;color:#334155;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+            .hb-combo-opt:hover{background:#eff6ff;color:#1d4ed8}
+            .hb-combo-opt.dim{color:#94a3b8;cursor:default}
+            .hb-combo-opt.dim:hover{background:transparent}
             .hb-loading{padding:40px;text-align:center;color:#64748b;font-size:13px}
             .hb-grid{display:flex;gap:12px;align-items:flex-start}
             .hb-kpis{display:flex;flex-direction:column;gap:10px;width:220px;flex-shrink:0}
@@ -504,7 +565,12 @@ App.registerModule('historico', {
             .hb-bar-col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;flex:1;min-width:38px;height:100%}
             .hb-bar-total{font-size:10px;font-weight:800;color:#334155;margin-bottom:3px;font-variant-numeric:tabular-nums}
             .hb-bar{width:100%;max-width:52px;display:flex;flex-direction:column-reverse;border-radius:4px 4px 0 0;overflow:hidden}
-            .hb-seg{width:100%;min-height:2px}
+            .hb-seg{width:100%;min-height:2px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+            .hb-seg-val{font-size:9.5px;font-weight:800;font-variant-numeric:tabular-nums;text-shadow:0 1px 2px rgba(0,0,0,.25);pointer-events:none}
+            .hb-filtros-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+            .hb-filtros-title{font-size:9.5px;font-weight:800;color:#64748b;letter-spacing:.6px;text-transform:uppercase}
+            .hb-filtros-toggle{font-size:10px;font-weight:700;color:#475569;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:4px 11px;cursor:pointer}
+            .hb-filtros-toggle:hover{background:#e2e8f0}
             .hb-bar-lbl{font-size:9.5px;color:#64748b;margin-top:5px;white-space:nowrap}
             .hb-legend{display:flex;gap:12px;flex-wrap:wrap;padding:10px 2px 2px;border-top:1px solid #f1f5f9;margin-top:8px}
             .hb-leg{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:700;color:#475569}

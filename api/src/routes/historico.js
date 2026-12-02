@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { query } = require('../config/database');
+const { pool, query } = require('../config/database');
 const { requireAnyPerm } = require('../middleware/permisos');
 
 // Dashboard historico estilo Power BI: TODOS los indicadores con las 4
@@ -31,11 +31,16 @@ const BASE_SQL = `
                -- el default 'Despacho' y tapaba los pedidos de RETIRA.
                COALESCE(NULLIF(TRIM(ped.ruta), ''), NULLIF(TRIM(o.tipo_entrega), ''), 'Sin dato') AS entrega
         FROM producto_terminado_hist t
-        LEFT JOIN (SELECT enlace_access, MIN(id) AS id FROM produccion_ordenes
-                   WHERE es_historico = TRUE GROUP BY 1) eo ON eo.enlace_access = t.enlace
-        LEFT JOIN produccion_ordenes o ON o.id = eo.id
+        LEFT JOIN LATERAL (
+            SELECT o2.* FROM produccion_ordenes o2
+            WHERE o2.enlace_access = t.enlace AND o2.es_historico = TRUE
+            ORDER BY o2.id LIMIT 1
+        ) o ON TRUE
         LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
-        LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
+        LEFT JOIN LATERAL (
+            SELECT pc2.familia, pc2.grupo FROM produccion_codigos pc2
+            WHERE pc2.codigo = o.codigo_producto LIMIT 1
+        ) pc ON TRUE
         WHERE ($1::date IS NULL OR t.fecha >= $1) AND ($2::date IS NULL OR t.fecha <= $2)
     )`;
 
@@ -62,59 +67,75 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
         addFiltro('vendedor', req.query.vendedor);
         addFiltro('entrega', req.query.entrega);
         const where = filtros.length ? ' WHERE ' + filtros.join(' AND ') : '';
-        const r = await query(`${BASE_SQL}
-            SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, grupo, familia, vendedor, entrega, cliente,
-                   SUM(unidades)::int AS unidades,
-                   ROUND(SUM(kilos)::numeric, 2) AS kilos,
-                   ROUND(SUM(m2)::numeric, 2) AS m2,
-                   ROUND(SUM(ml)::numeric, 2) AS ml
-            FROM base${where}
-            GROUP BY 1, 2, 3, 4, 5, 6`, params);
-        // Dias CON entrega por mes (no aditivos entre grupos): el frontend suma
-        // los dias de los meses filtrados para los KPIs de dias y tons/dia.
-        const diasMes = await query(`${BASE_SQL}
-            SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, COUNT(DISTINCT fecha) AS dias
-            FROM base${where} GROUP BY 1 ORDER BY 1`, params);
-        // CONSUMO DE MATERIA PRIMA (receta BOM): cada entrega se descompone en
-        // las MP de la receta de su codigo. kilos_mp = m2 * espesor_mp * cantidad
-        // receta * 2.5 (la suma por MP = los kilos totales del producto).
-        const mpRows = await query(`
-            WITH base AS (
-                SELECT t.fecha AS fecha, t.cantidad AS unidades,
-                       (o.ancho * o.alto / 1000000.0) * t.cantidad AS m2,
-                       (2.0 * (o.ancho + o.alto) / 1000.0) * t.cantidad AS ml,
-                       COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
-                       COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
-                       COALESCE(pc.familia, 'Sin familia') AS familia,
-                       COALESCE(pc.grupo, 'Sin grupo') AS grupo,
-                       COALESCE(NULLIF(TRIM(ped.ruta), ''), NULLIF(TRIM(o.tipo_entrega), ''), 'Sin dato') AS entrega,
-                       o.codigo_producto AS codigo_producto
-                FROM producto_terminado_hist t
-                LEFT JOIN (SELECT enlace_access, MIN(id) AS id FROM produccion_ordenes
-                           WHERE es_historico = TRUE GROUP BY 1) eo ON eo.enlace_access = t.enlace
-                LEFT JOIN produccion_ordenes o ON o.id = eo.id
-                LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
-                LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
-                WHERE ($1::date IS NULL OR t.fecha >= $1) AND ($2::date IS NULL OR t.fecha <= $2)
+        // Conexion DEDICADA con work_mem amplio: la consulta mueve ~200k entregas
+        // contra ~188k ordenes y sin memoria Postgres hace spilling a disco
+        // (ese era el cuello de botella de la carga). Se hacen 2 queries (antes 3):
+        // el conteo de dias del mes viaja dentro de cada fila (dias_mes).
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            await client.query("SET LOCAL work_mem = '128MB'");
+            const r = await client.query(`${BASE_SQL}, dias AS (
+                SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, COUNT(DISTINCT fecha) AS dias
+                FROM base GROUP BY 1
             )
-            SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, mp.codigo_mp AS mp, mp.nombre AS mp_nombre,
-                   mp.espesor_mm AS espesor,
-                   SUM(b.unidades)::int AS unidades,
-                   ROUND(SUM(b.m2)::numeric, 2) AS m2,
-                   ROUND(SUM(b.m2 * mp.espesor_mm * COALESCE(rb.cantidad, 1) * 2.5)::numeric, 2) AS kilos,
-                   ROUND(SUM(b.ml)::numeric, 2) AS ml
-            FROM base b
-            JOIN recetas_bom rb ON LOWER(TRIM(rb.codigo_sap_padre)) = LOWER(TRIM(b.codigo_producto))
-            JOIN materias_primas mp ON mp.id = rb.materia_prima_id
-            ${where}
-            GROUP BY 1, 2, 3, 4`, params);
-        // Colores de los grupos: los DEFINIDOS en Configuracion > Grupos
-        // (produccion_capacidad_grupo.color) para que el dashboard use exactamente
-        // los mismos colores que el resto del sistema.
-        const colRes = await query('SELECT grupo, color FROM produccion_capacidad_grupo');
-        const colores = {};
-        for (const g of colRes.rows) if (g.color) colores[g.grupo] = g.color;
-        res.json({ filas: r.rows, dias_por_mes: diasMes.rows, por_mp: mpRows.rows, colores });
+            SELECT b.*, d.dias AS dias_mes FROM (
+                SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, grupo, familia, vendedor, entrega, cliente,
+                       SUM(unidades)::int AS unidades,
+                       ROUND(SUM(kilos)::numeric, 2) AS kilos,
+                       ROUND(SUM(m2)::numeric, 2) AS m2,
+                       ROUND(SUM(ml)::numeric, 2) AS ml
+                FROM base${where}
+                GROUP BY 1, 2, 3, 4, 5, 6
+            ) b JOIN dias d ON d.mes = b.mes`, params);
+            // CONSUMO DE MATERIA PRIMA (receta BOM): cada entrega se descompone en
+            // las MP de la receta de su codigo. kilos_mp = m2 * espesor_mp * cantidad
+            // receta * 2.5 (la suma por MP = los kilos totales del producto).
+            const mpRows = await client.query(`
+                WITH base AS (
+                    SELECT t.fecha AS fecha, t.cantidad AS unidades,
+                           (o.ancho * o.alto / 1000000.0) * t.cantidad AS m2,
+                           (2.0 * (o.ancho + o.alto) / 1000.0) * t.cantidad AS ml,
+                           COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
+                           COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
+                           COALESCE(pc.familia, 'Sin familia') AS familia,
+                           COALESCE(pc.grupo, 'Sin grupo') AS grupo,
+                           COALESCE(NULLIF(TRIM(ped.ruta), ''), NULLIF(TRIM(o.tipo_entrega), ''), 'Sin dato') AS entrega,
+                           o.codigo_producto AS codigo_producto
+                    FROM producto_terminado_hist t
+                    JOIN produccion_ordenes o ON o.enlace_access = t.enlace AND o.es_historico = TRUE
+                    LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
+                    LEFT JOIN LATERAL (
+                        SELECT pc2.familia, pc2.grupo FROM produccion_codigos pc2
+                        WHERE pc2.codigo = o.codigo_producto LIMIT 1
+                    ) pc ON TRUE
+                    WHERE ($1::date IS NULL OR t.fecha >= $1) AND ($2::date IS NULL OR t.fecha <= $2)
+                )
+                SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, mp.codigo_mp AS mp, mp.nombre AS mp_nombre,
+                       mp.espesor_mm AS espesor,
+                       SUM(b.unidades)::int AS unidades,
+                       ROUND(SUM(b.m2)::numeric, 2) AS m2,
+                       ROUND(SUM(b.m2 * mp.espesor_mm * COALESCE(rb.cantidad, 1) * 2.5)::numeric, 2) AS kilos,
+                       ROUND(SUM(b.ml)::numeric, 2) AS ml
+                FROM base b
+                JOIN recetas_bom rb ON LOWER(TRIM(rb.codigo_sap_padre)) = LOWER(TRIM(b.codigo_producto))
+                JOIN materias_primas mp ON mp.id = rb.materia_prima_id
+                ${where}
+                GROUP BY 1, 2, 3, 4`, params);
+            await client.query('COMMIT');
+            // Colores de los grupos: los DEFINIDOS en Configuracion > Grupos
+            // (produccion_capacidad_grupo.color) para que el dashboard use exactamente
+            // los mismos colores que el resto del sistema.
+            const colRes = await query('SELECT grupo, color FROM produccion_capacidad_grupo');
+            const colores = {};
+            for (const g of colRes.rows) if (g.color) colores[g.grupo] = g.color;
+            res.json({ filas: r.rows, por_mp: mpRows.rows, colores });
+        } catch (e) {
+            await client.query('ROLLBACK').catch(() => {});
+            throw e;
+        } finally {
+            client.release();
+        }
     } catch (e) { next(e); }
 });
 
