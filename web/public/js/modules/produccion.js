@@ -673,11 +673,20 @@ App.registerModule('produccion', {
                 : pasosUnicos.map(p => `
                     <div class="po-paso">
                         <div class="n">${p.orden_secuencia}</div>
-                        <div class="e">${escText(p.nombre_estacion || p.estacion_nombre || '—')}</div>
+                        <div class="e">${escText(p.nombre_estacion || p.estacion_nombre || '-')}</div>
                         ${this._estadoBadge(p.estado === 'EN_PROCESO' ? 'EN_PROCESO' : p.estado === 'TERMINADO' ? 'TERMINADO' : p.estado === 'MERMADO' ? 'MERMADO' : 'PENDIENTE')}
-                        <div class="f">${p.hora_inicio ? this._fechaHora(p.hora_inicio) : '—'}${p.hora_fin ? ' → ' + this._fechaHora(p.hora_fin) : ''}</div>
-                        ${p.estado === 'PENDIENTE' ? `<button class="po-x-sm" title="Quitar estación" onclick="App.modules.produccion.eliminarPaso(${p.id},${ordenId})">✕</button>` : ''}
-                    </div>`).join('');
+                        <div class="f">${p.hora_inicio ? (p.registros ? escText(p.hora_inicio) : this._fechaHora(p.hora_inicio)) : '-'}${p.hora_fin ? (p.registros ? (p.hora_fin !== p.hora_inicio ? ' \u2192 ' + escText(p.hora_fin) : '') : ' ' + this._fechaHora(p.hora_fin)) : ''}</div>
+                        ${p.estado === 'PENDIENTE' ? `<button class="po-x-sm" onclick="App.modules.produccion.eliminarPaso(${p.id},${ordenId})">x</button>` : ''}
+                    </div>
+                    ${(p.registros || []).map(r => `
+                    <div class="po-registro" title="${escText(r.maquina || '')}">
+                        <span class="fr">${escText(r.ingreso_fmt || r.fecha_fmt || '-')}</span>
+                        <span class="maq">${escText(r.maquina || '-')}</span>
+                        ${r.turno ? '<span class="t">' + escText(r.turno) + '</span>' : ''}
+                        ${r.operador ? '<span class="op">' + escText(r.operador) + '</span>' : ''}
+                        ${r.hr_ini_fmt && r.hr_fin_fmt ? '<span class="hh">' + escText(r.hr_ini_fmt) + '-' + escText(r.hr_fin_fmt) + '</span>' : ''}
+                        <span class="un">${this._fmt(r.unidades, 0)} und</span>
+                    </div>`).join('')}`).join('')}
 
             document.getElementById('poDrawer').innerHTML = `
                 <div class="po-dr-head">
@@ -1653,6 +1662,11 @@ App.registerModule('produccion', {
             .po-bom{font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background:#ede9fe;color:#7c3aed}
             .po-sinbom{font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background:#fee2e2;color:#dc2626}
             .po-historico{font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background:#e0e7ff;color:#3730a3}
+            .po-registro{display:flex;gap:9px;flex-wrap:wrap;align-items:center;font-size:10.5px;color:#475569;padding:4px 10px 4px 32px;margin:-2px 0 4px;border-left:2px solid #c7d2fe;margin-left:14px;background:#f8fafc;border-radius:0 8px 8px 0}
+            .po-registro .fr{font-weight:700;color:#334155;font-variant-numeric:tabular-nums}
+            .po-registro .maq{font-weight:600;color:#1e293b}
+            .po-registro .t,.po-registro .op,.po-registro .hh{color:#64748b}
+            .po-registro .un{font-weight:800;color:#3730a3}
 
             .po-st{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:20px;font-size:10px;font-weight:700;white-space:nowrap}
             .s-pend{background:#fef3c7;color:#b45309}

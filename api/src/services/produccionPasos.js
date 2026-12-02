@@ -40,11 +40,61 @@ const getPasos = async (ordenId) => {
     `, [ordenId]);
     if (result.rows.length > 0) return result.rows;
     // Orden HISTORICA migrada de Access: sus pasos no viven en la cola
-    // operativa; la ruta real viene del campo procesos_plan ("C-P-F-T") y
-    // se muestra como pasos terminados (es historia).
-    const ord = await query('SELECT es_historico, procesos_plan FROM produccion_ordenes WHERE id = $1', [ordenId]);
-    if (ord.rows.length > 0 && ord.rows[0].es_historico) return rutaDesdePlan(ord.rows[0].procesos_plan);
-    return result.rows;
+    // operativa. Se arma la ruta desde procesos_plan ("C-P-F-T") y a cada
+    // proceso se le pegan sus REGISTROS REALES de fabricacion (fecha, hora,
+    // maquina, operador, unidades) = trazabilidad completa.
+    const ord = await query('SELECT es_historico, procesos_plan, enlace_access FROM produccion_ordenes WHERE id = $1', [ordenId]);
+    if (ord.rows.length === 0 || !ord.rows[0].es_historico) return result.rows;
+
+    const letras = String(ord.rows[0].procesos_plan || '').split('-').map(s => s.trim().toUpperCase()).filter(Boolean);
+    const pasos = letras.map((l, i) => ({
+        id: null,
+        orden_secuencia: i + 1,
+        estacion_id: null,
+        estado: 'TERMINADO',
+        hora_inicio: null,
+        hora_fin: null,
+        nombre_estacion: RUTA_LETRAS[l] || l,
+        registros: []
+    }));
+    // Registros reales de fabricacion de esta pieza (OV'Item), ya con la
+    // fecha/hora formateadas para no lidiar con zonas horarias en el front.
+    const regs = await query(`
+        SELECT maquina, turno, operador, unidades, estacion_id,
+               TO_CHAR(fecha, 'DD-MM-YYYY') as fecha_fmt,
+               TO_CHAR(hr_ingreso, 'DD-MM-YYYY HH24:MI') as ingreso_fmt,
+               TO_CHAR(hr_inicio, 'HH24:MI') as hr_ini_fmt,
+               TO_CHAR(hr_termino, 'HH24:MI') as hr_fin_fmt
+        FROM fabricacion_historica WHERE enlace = $1
+        ORDER BY fecha, hr_ingreso`, [ord.rows[0].enlace_access || '']);
+    // Estaciones de cada letra (P incluye Arq y Carr, S incluye Pintado Arq/Car...)
+    const idsPorLetra = {
+        C: [1], P: [2, 18], F: [4], D: [4], S: [6, 12], T: [7],
+        A: [8], L: [11, 9], R: [3], G: [3], M: [3], V: [5], N: [17]
+    };
+    for (const r of regs.rows) {
+        let idx = -1;
+        for (let i = 0; i < pasos.length; i++) {
+            const l = letras[i];
+            if ((idsPorLetra[l] || []).includes(r.estacion_id)) { idx = i; break; }
+        }
+        if (idx >= 0) pasos[idx].registros.push(r);
+        else {
+            // Registro de una estacion fuera de la ruta planificada: se muestra
+            pasos.push({
+                id: null, orden_secuencia: pasos.length + 1, estacion_id: r.estacion_id,
+                estado: 'TERMINADO', hora_inicio: null, hora_fin: null,
+                nombre_estacion: r.maquina || 'Estación', registros: [r]
+            });
+        }
+    }
+    for (const p of pasos) {
+        if (p.registros.length) {
+            p.hora_inicio = p.registros[0].ingreso_fmt || null;
+            p.hora_fin = p.registros[p.registros.length - 1].ingreso_fmt || null;
+        }
+    }
+    return pasos;
 };
 
 const actualizarPaso = async (id, { estado, operario_id }) => {
