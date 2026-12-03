@@ -40,7 +40,7 @@ App.registerModule('historico', {
         el.innerHTML = this._estilos() + `
             <div class="hb-hero">
                 <div>
-                    <h2>Power BI · KPI Fabricado</h2>
+                    <h2 id="hbTitulo">Power BI · Fabricado</h2>
                     <p>Partes de entrega de producto terminado a bodega · las 4 unidades fundamentales: und · kg · m² · ml</p>
                 </div>
                 <div class="hb-fecha-range">
@@ -52,10 +52,10 @@ App.registerModule('historico', {
                 </div>
             </div>
             <div class="hb-tabs">
-                <button class="hb-tab ${this._tab === 'kpi' ? 'active' : ''}" data-tab="kpi" onclick="App.modules.historico.tab('kpi')">📊 KPI Fabricado</button>
+                <button class="hb-tab ${this._tab === 'kpi' ? 'active' : ''}" data-tab="kpi" onclick="App.modules.historico.tab('kpi')">📊 Fabricado</button>
+                <button class="hb-tab ${this._tab === 'pedidos' ? 'active' : ''}" data-tab="pedidos" onclick="App.modules.historico.tab('pedidos')">🧾 Pedidos Ingresados</button>
                 <button class="hb-tab ${this._tab === 'comparativo' ? 'active' : ''}" data-tab="comparativo" onclick="App.modules.historico.tab('comparativo')">📈 Comparativo por Año</button>
                 <button class="hb-tab ${this._tab === 'reposiciones' ? 'active' : ''}" data-tab="reposiciones" onclick="App.modules.historico.tab('reposiciones')">⚠ Reposiciones Internas</button>
-                <button class="hb-tab ${this._tab === 'pedidos' ? 'active' : ''}" data-tab="pedidos" onclick="App.modules.historico.tab('pedidos')">🧾 KPI Pedidos Ingresados</button>
                 <button class="hb-tab ${this._tab === 'reclamos' ? 'active' : ''}" data-tab="reclamos" onclick="App.modules.historico.tab('reclamos')">🛎 Reclamos y Devoluciones</button>
             </div>
             <div class="hb-filtros" id="hbFiltros">
@@ -93,6 +93,12 @@ App.registerModule('historico', {
             cliente: this._f.cliente, familia: this._f.familia, grupo: this._f.grupo,
             vendedor: this._f.vendedor, entrega: this._f.entrega
         }).toString();
+        // Al cambiar el rango de fechas TODAS las pestanas deben recargarse
+        // (antes solo se actualizaba KPI Fabricado y las otras mostraban el
+        // rango viejo: los filtros de fecha 'no funcionaban')
+        this._repos = null;
+        this._ped = null;
+        this._rec = null;
         try {
             const [datos, listas] = await Promise.all([
                 fetch('/api/historico/dashboard?' + q).then(r => r.json()),
@@ -129,6 +135,10 @@ App.registerModule('historico', {
             this._coloresGrupo = {};
             for (const k of Object.keys(datos.colores || {})) this._coloresGrupo[k.trim().toLowerCase()] = datos.colores[k];
             this._pintarFiltros();
+            // Si la pestana activa tiene datos propios, recargarla con el nuevo rango
+            if (this._tab === 'reposiciones') { await this._cargarRepos(); return; }
+            if (this._tab === 'pedidos') { await this._cargarPedidos(); return; }
+            if (this._tab === 'reclamos') { await this._cargarReclamos(); return; }
             this._pintar();
         } catch (err) {
             document.getElementById('hbBody').innerHTML = '<div class="hb-loading" style="color:#dc2626">Error: ' + escText(err.message) + '</div>';
@@ -297,6 +307,10 @@ App.registerModule('historico', {
     _pintar() {
         const body = document.getElementById('hbBody');
         if (!body) return;
+        // Titulo dinamico segun la pestana activa
+        const titulos = { kpi: 'Fabricado', pedidos: 'Pedidos Ingresados', comparativo: 'Comparativo por Año', reposiciones: 'Reposiciones Internas', reclamos: 'Reclamos y Devoluciones' };
+        const tit = document.getElementById('hbTitulo');
+        if (tit) tit.textContent = 'Power BI · ' + (titulos[this._tab] || 'Fabricado');
         const filas = this._filtradas();
         // Los filtros propios de la pestana Reposiciones se pintan DENTRO del
         // panel de filtros (antes quedaban colgando debajo como un bloque suelto)
