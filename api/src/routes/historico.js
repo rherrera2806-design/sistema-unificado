@@ -193,10 +193,14 @@ router.get('/api/historico/reposiciones', canView, async (req, res, next) => {
                            COALESCE(m.responsable_nombre, '') AS responsable_nombre,
                            m.cantidad, m.m2_mermados, COALESCE(m.observacion, '') AS observacion,
                            ROUND((o.kilos / NULLIF(o.cantidad, 0)) * m.cantidad, 1) AS kilos_merma,
+                           ROUND((2.0 * (o.ancho + o.alto) / 1000.0) * m.cantidad, 1) AS ml_merma,
                            o.pedido_sap_id, o.item_numero, o.codigo_producto, o.descripcion,
                            COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
-                           COALESCE(e.nombre_estacion, m.area_texto, '') AS estacion,
+                           COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
+                           COALESCE(pc.familia, 'Sin familia') AS familia,
                            COALESCE(pc.grupo, 'Sin grupo') AS grupo,
+                           COALESCE(NULLIF(TRIM(ped.ruta), ''), NULLIF(TRIM(o.tipo_entrega), ''), 'Sin dato') AS entrega,
+                           COALESCE(e.nombre_estacion, m.area_texto, '') AS estacion,
                            sp.precio_unitario,
                            CASE WHEN sp.precio_unitario IS NOT NULL
                                 THEN ROUND(sp.precio_unitario * m.cantidad, 0) END AS valor
@@ -213,9 +217,9 @@ router.get('/api/historico/reposiciones', canView, async (req, res, next) => {
                     WHERE ($1::date IS NULL OR m.created_at::date >= $1) AND ($2::date IS NULL OR m.created_at::date <= $2)
                 )
                 SELECT id, TO_CHAR(fecha, 'YYYY-MM-DD') AS fecha, pedido_sap_id, item_numero,
-                       codigo_producto, descripcion, cliente, causa, subcausa, area_texto, estacion,
-                       grupo, responsable_area, responsable_nombre,
-                       cantidad, m2_mermados, precio_unitario, valor,
+                       codigo_producto, descripcion, cliente, vendedor, familia, grupo, entrega, causa, subcausa, area_texto, estacion,
+                       responsable_area, responsable_nombre,
+                       cantidad, m2_mermados, kilos_merma, ml_merma, precio_unitario, valor,
                        (pedido_sap_id || '''' || item_numero) AS enlace
                 FROM mbase${where}
                 ORDER BY fecha DESC, id DESC`, params);

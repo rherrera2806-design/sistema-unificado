@@ -10,6 +10,7 @@ App.registerModule('historico', {
     _filas: [],
     _repos: null,
     _repoF: { est: [], causa: '', resp: '' },
+    _repoMetrica: 'kilos',
     _dias: 0,
     _meses: 0,
     _f: { desde: '2021-01-01', hasta: '', cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' },
@@ -776,7 +777,13 @@ App.registerModule('historico', {
             const mes = Number((r.fecha || '').slice(5, 7));
             if (this._anios.length && !this._anios.includes(anio)) return false;
             if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
+            // TODOS los filtros del panel aplican tambien a las mermas (antes el
+            // valor mermado no cambiaba con familia/vendedor/entrega)
             if (!contiene(r.cliente, this._f.cliente)) return false;
+            if (!contiene(r.familia, this._f.familia)) return false;
+            if (!contiene(r.grupo, this._f.grupo)) return false;
+            if (!contiene(r.vendedor, this._f.vendedor)) return false;
+            if (!contiene(r.entrega, this._f.entrega)) return false;
             if (!contiene(r.causa, this._repoF.causa)) return false;
             if (!contiene(r.responsable_area, this._repoF.resp) && !contiene(r.responsable_nombre, this._repoF.resp)) return false;
             if (this._repoF.est.length && !this._repoF.est.includes(r.estacion)) return false;
@@ -789,6 +796,7 @@ App.registerModule('historico', {
         this._pintar();
     },
     setRepoF(campo, v) { this._repoF[campo] = v; this._pintar(); },
+    setRepoMetrica(m) { this._repoMetrica = m; this._pintar(); },
 
     _pintarReposiciones(filasKpi) {
         const det = this._repoFiltradas();
@@ -827,12 +835,9 @@ App.registerModule('historico', {
                 </div>
                 <div class="hb-main">
                     ${this._tablaDetalleRepo(det)}
-                    ${this._barrasRepoDia(det)}
+                    ${this._barrasRepo(det)}
                     ${this._tablaRepo('Área / estación de la merma', det, r => r.estacion || 'Sin estación', 'cantidad', 'kilos', true)}
                 </div>
-            </div>
-            <div class="hb-card" style="margin-top:12px">
-                <div class="hb-card-head"><span class="hb-card-title">Valorización de la reposición</span><span class="hb-sub2">precio SAP (pedido+item) × cantidad mermada · ${this._num(valorizado.length)} de ${this._num(det.length)} mermas con precio cargado</span></div>
             </div>`;
     },
 
@@ -903,7 +908,7 @@ App.registerModule('historico', {
             <div class="hb-card">
                 <div class="hb-card-head"><span class="hb-card-title">Detalle de reposiciones</span><span class="hb-sub2">${this._num(det.length)} registros · valorizado ${this._num(valorTotal, 0)}</span></div>
                 <div class="hb-table-wrap" style="max-height:340px;overflow-y:auto"><table class="hb-table">
-                    <thead><tr><th class="sticky">Fecha</th><th>Enlace</th><th>Producto</th><th>Cliente</th><th>Causa</th><th>SubCausa</th><th>Estación</th><th>Cant.</th><th>Valor $</th></tr></thead>
+                    <thead><tr><th class="sticky">Fecha</th><th>Enlace</th><th>Producto</th><th>Cliente</th><th>Causa</th><th>SubCausa</th><th>Estación</th><th>Cant.</th><th>Kilos</th><th>Valor $</th></tr></thead>
                     <tbody>
                         ${det.slice(0, 400).map(r => `<tr>
                             <td class="sticky">${escText((r.fecha || '').split('-').reverse().join('-'))}</td>
@@ -914,39 +919,48 @@ App.registerModule('historico', {
                             <td style="text-align:left">${escText(r.subcausa || '')}</td>
                             <td style="text-align:left">${escText(r.estacion || '')}</td>
                             <td>${this._num(r.cantidad, 0)}</td>
+                            <td><b>${this._num(r.kilos_merma, 0)}</b></td>
                             <td class="${r.valor != null ? '' : 'dim'}">${r.valor != null ? this._num(r.valor, 0) : 's/precio'}</td>
                         </tr>`).join('')}
                     </tbody>
                     <tfoot><tr class="total-row"><td class="sticky">Total</td><td></td><td></td><td></td><td></td><td></td><td></td>
                         <td>${this._num(det.reduce((s, r) => s + Number(r.cantidad || 0), 0), 0)}</td>
+                        <td>${this._num(det.reduce((s, r) => s + Number(r.kilos_merma || 0), 0), 0)}</td>
                         <td>${this._num(valorTotal, 0)}</td></tr></tfoot>
                 </table></div>
             </div>`;
     },
 
-    _barrasRepoDia(det) {
-        // Por DIA si el rango es corto, por MES si supera 90 dias con datos
-        const porDia = {};
-        for (const r of det) {
-            const k = r.fecha || '';
-            porDia[k] = (porDia[k] || 0) + (Number(r.kilos_merma) || Number(r.cantidad) || 0);
-        }
-        const dias = Object.keys(porDia).sort();
-        const usoDia = dias.length <= 90;
+    // ---------- Barras de merma con las 4 unidades + VALOR ----------
+    _barrasRepo(det) {
+        const met = this._repoMetrica || 'kilos';
+        const etiqueta = { kilos: 'Kilos', unidades: 'Un', m2: 'M²', ml: 'ml', valor: 'Valor $' }[met];
+        const dec = met === 'kilos' || met === 'valor' ? 0 : (met === 'm2' || met === 'ml' ? 0 : 0);
+        const val = r => met === 'valor' ? Number(r.valor || 0)
+            : met === 'unidades' ? Number(r.cantidad || 0)
+            : met === 'm2' ? Number(r.m2_mermados || 0)
+            : met === 'ml' ? Number(r.ml_merma || 0)
+            : Number(r.kilos_merma || 0);
+        // Por DIA si el rango es corto, por MES si hay mas de 90 dias con datos
+        const dias = new Set(det.map(r => r.fecha).filter(Boolean));
+        const usoDia = dias.size <= 90;
         const mapa = {};
         for (const r of det) {
             const k = usoDia ? (r.fecha || '') : (r.fecha || '').slice(0, 7);
-            mapa[k] = (mapa[k] || 0) + (Number(r.kilos_merma) || Number(r.cantidad) || 0);
+            mapa[k] = (mapa[k] || 0) + val(r);
         }
         const claves = Object.keys(mapa).sort();
         const max = Math.max(...claves.map(k => mapa[k]), 1);
         return `
             <div class="hb-card">
-                <div class="hb-card-head"><span class="hb-card-title">Merma ${usoDia ? 'por día' : 'por mes'}</span><span class="hb-sub2">${usoDia ? 'se agrupa por mes si hay más de 90 días' : ''}</span></div>
+                <div class="hb-card-head">
+                    <span class="hb-card-title">Merma ${usoDia ? 'por día' : 'por mes'} · ${etiqueta}</span>
+                    <div class="hb-chips">${[['kilos', 'Kilos'], ['unidades', 'Un'], ['m2', 'M²'], ['ml', 'ml'], ['valor', 'Valor $']].map(([m, l]) => `<button class="hb-chip ${met === m ? 'on' : ''}" onclick="App.modules.historico.setRepoMetrica('${m}')">${l}</button>`).join('')}</div>
+                </div>
                 <div class="hb-bars-wrap" style="padding:14px 16px"><div class="hb-bars" style="height:220px">
                     ${claves.map(k => `<div class="hb-bar-col">
-                        <div class="hb-bar-total">${this._num(mapa[k], 0)}</div>
-                        <div class="hb-bar" style="height:${Math.max((mapa[k] / max) * 100, 2)}%;background:#22c55e"></div>
+                        <div class="hb-bar-total">${this._num(mapa[k], dec)}</div>
+                        <div class="hb-bar" style="height:${Math.max((mapa[k] / max) * 100, 2)}%;background:#22c55e" title="${escText(k)}: ${this._num(mapa[k], dec)} ${etiqueta}"></div>
                         <div class="hb-bar-lbl">${escText(usoDia ? k.slice(8) + '/' + k.slice(5, 7) : k)}</div>
                     </div>`).join('')}
                 </div></div>
