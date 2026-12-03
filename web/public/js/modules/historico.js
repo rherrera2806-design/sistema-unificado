@@ -1453,19 +1453,6 @@ App.registerModule('historico', {
             : (det.map(r => (r.mes || '').slice(0, 4)).sort().slice(-1)[0] || '');
         return `
             ${this._rqBlocks(det, tot, resol, pctRes, meses, anioSel)}
-            <div class="hb-bottom" style="grid-template-columns:1.5fr 1fr">
-                ${this._rqBarrasMes(det)}
-                ${this._rqDonutEstado(det, resol)}
-            </div>
-            <div class="hb-bottom" style="grid-template-columns:1fr 1fr 1fr;margin-top:12px">
-                ${this._rqResoluciones(resol)}
-                ${this._rqBarrasH('Principales motivos', det, r => this._tCase(r.motivo || 'Sin motivo'), r => 1, '#2563eb')}
-                ${this._rqBarrasH('Clientes con más reclamos', det, r => this._tCase((r.cliente || 'Sin cliente').slice(0, 32)), r => 1, '#2563eb')}
-            </div>
-            <div class="hb-bottom" style="grid-template-columns:1fr 1fr;margin-top:12px">
-                ${this._rqPerdidaResp(det)}
-                ${this._rqDiasSemana(det)}
-            </div>
             ${this._graficoRecMes(det)}
             <div class="hb-bottom" style="grid-template-columns:1fr 1fr 1fr;margin-top:12px">
                 ${this._tablaRec('Por motivo', det, r => r.motivo || 'Sin motivo')}
