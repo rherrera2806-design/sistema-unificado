@@ -791,7 +791,7 @@ App.registerModule('historico', {
             if (!contiene(r.entrega, this._f.entrega)) return false;
             if (!contiene(r.causa, this._repoF.causa)) return false;
             if (!contiene(r.responsable_area, this._repoF.resp) && !contiene(r.responsable_nombre, this._repoF.resp)) return false;
-            if (this._repoF.est.length && !this._repoF.est.includes(r.estacion)) return false;
+            if (this._repoF.est.length && !this._repoF.est.includes(this._normTxt(r.estacion || ''))) return false;
             return true;
         });
     },
@@ -807,18 +807,35 @@ App.registerModule('historico', {
         this._pintar();
         this._skipExtra = false;
     },
+    // Normaliza textos para unificar variantes: 'ATRIL', 'Atril' y 'atril' son
+    // lo mismo (sin distinguir mayusculas ni acentos)
+    _normTxt(s) {
+        return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    },
     setRepoMetrica(m) { this._repoMetrica = m; this._pintar(); },
 
     _repoExtraHtml() {
         const det = (this._repos && this._repos.detalle) || [];
-        // Estaciones ordenadas por frecuencia (las mas productivas primero)
-        const cuenta = {};
-        for (const r of det) cuenta[r.estacion || ''] = (cuenta[r.estacion || ''] || 0) + 1;
-        const estaciones = Object.keys(cuenta).filter(Boolean).sort((a, b) => cuenta[b] - cuenta[a]);
+        // Estaciones UNIFICADAS por clave normalizada (ATRIL / Atril / atril = 1
+        // chip): la etiqueta visible es la variante mas frecuente, ordenadas por
+        // frecuencia (las mas productivas primero)
+        const mapa = {};
+        for (const r of det) {
+            const crudo = String(r.estacion || '').trim();
+            if (!crudo) continue;
+            const k = this._normTxt(crudo);
+            if (!mapa[k]) mapa[k] = { etiqueta: crudo, n: 0, variantes: {} };
+            mapa[k].n++;
+            mapa[k].variantes[crudo] = (mapa[k].variantes[crudo] || 0) + 1;
+        }
+        for (const k of Object.keys(mapa)) {
+            mapa[k].etiqueta = Object.entries(mapa[k].variantes).sort((a, b) => b[1] - a[1])[0][0];
+        }
+        const estaciones = Object.entries(mapa).sort((a, b) => b[1].n - a[1].n);
         return `
             <div class="hb-frow">
                 <span class="hb-flbl">Estación</span>
-                <div class="hb-chips">${estaciones.map(e => `<button class="hb-chip ${this._repoF.est.includes(e) ? 'on' : ''}" onclick="App.modules.historico.setRepoEst('${String(e).replace(/'/g, "\\'")}')">${escText(e)}</button>`).join('')}</div>
+                <div class="hb-chips">${estaciones.map(([k, v]) => `<button class="hb-chip ${this._repoF.est.includes(k) ? 'on' : ''}" onclick="App.modules.historico.setRepoEst('${k.replace(/'/g, "\\'")}')">${escText(v.etiqueta)}</button>`).join('')}</div>
             </div>
             <div class="hb-frow selects">
                 <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar causa..." value="${escText(this._repoF.causa)}" oninput="App.modules.historico.setRepoF('causa', this.value)"></div>
@@ -897,15 +914,24 @@ App.registerModule('historico', {
             : met === 'ml' ? Number(r.ml_merma || 0)
             : Number(r.kilos_merma || 0);
         const mapa = {};
+        const variantes = {};
         for (const r of det) {
-            const k = campoFn(r) || 'Sin dato';
-            if (!mapa[k]) mapa[k] = { v: 0, valor: 0 };
+            const crudo = String(campoFn(r) || 'Sin dato').trim() || 'Sin dato';
+            const k = this._normTxt(crudo) || 'sin dato';
+            if (!mapa[k]) { mapa[k] = { v: 0, valor: 0 }; variantes[k] = {}; }
+            variantes[k][crudo] = (variantes[k][crudo] || 0) + 1;
             mapa[k].v += val(r);
             mapa[k].valor += r.valor != null ? Number(r.valor || 0) : 0;
         }
-        const filas = Object.entries(mapa).sort((a, b) => b[1].valor - a[1].valor || b[1].v - a[1].v);
+        // Claves unificadas (PRODUCCION / Produccion / produccion = 1 fila):
+        // la etiqueta visible es la variante mas frecuente
+        const filas = Object.keys(mapa).map(k => ({
+            k,
+            datos: mapa[k],
+            etiqueta: Object.entries(variantes[k]).sort((a, b) => b[1] - a[1])[0][0]
+        })).sort((a, b) => b.datos.valor - a.datos.valor || b.datos.v - a.datos.v);
         const tot = { v: 0, valor: 0 };
-        filas.forEach(([, v]) => { tot.v += v.v; tot.valor += v.valor; });
+        filas.forEach(f => { tot.v += f.datos.v; tot.valor += f.datos.valor; });
         return `
             <div class="hb-card">
                 <div class="hb-card-head">
@@ -915,10 +941,10 @@ App.registerModule('historico', {
                 <div class="hb-table-wrap"><table class="hb-table">
                     <thead><tr><th class="sticky">${titulo.split(' ')[0]}</th><th>${etiqueta}</th><th class="tot">Valor $</th></tr></thead>
                     <tbody>
-                        ${filas.map(([k, v]) => `<tr>
-                            <td class="sticky name">${conColores ? `<i class="hb-dot" style="background:${this._col(k)}"></i>` : ''}${escText(k)}</td>
-                            <td><b>${this._num(v.v, 0)}</b></td>
-                            <td class="tot ${v.valor ? '' : 'dim'}">${v.valor ? this._num(v.valor, 0) : 's/precio'}</td>
+                        ${filas.map(f => `<tr>
+                            <td class="sticky name">${conColores ? `<i class="hb-dot" style="background:${this._col(f.etiqueta)}"></i>` : ''}${escText(f.etiqueta)}</td>
+                            <td><b>${this._num(f.datos.v, 0)}</b></td>
+                            <td class="tot ${f.datos.valor ? '' : 'dim'}">${f.datos.valor ? this._num(f.datos.valor, 0) : 's/precio'}</td>
                         </tr>`).join('')}
                         <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.v, 0)}</td><td>${this._num(tot.valor, 0)}</td></tr>
                     </tbody>
