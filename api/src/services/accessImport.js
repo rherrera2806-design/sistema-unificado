@@ -68,12 +68,16 @@ const TABLAS = {
     '03_pt_d': { label: '03 · Producto terminado (D) — detalle entregado' },
     '04_reclamos': { label: '04 · Reclamos — catálogo de motivos' },
     '09_repo_e': { label: '09 · Reposición interna (E) — partes de merma' },
-    '09_repo_d': { label: '09 · Reposición interna (D) — detalle de merma' }
+    '09_repo_d': { label: '09 · Reposición interna (D) — detalle de merma' },
+    '10_motivo': { label: '10 · Reclamos — catálogo de motivos (10_Motivo)' },
+    '10_detalle': { label: '10 · Reclamos y devoluciones — DETALLE (los reclamos)' }
 };
 
 // Deteccion automatica de la tabla por el nombre del archivo exportado
 function detectarTabla(nombreArchivo) {
     const n = String(nombreArchivo || '').toLowerCase();
+    if (n.includes('10_motivo') || n.includes('10 motivo')) return '10_motivo';
+    if (n.includes('10_detalle') || n.includes('10 detalle')) return '10_detalle';
     if (n.includes('04')) return '04_reclamos';
     if (n.includes('09')) return n.includes('(e)') || n.includes('_e') || n.includes('encabez') ? '09_repo_e' : '09_repo_d';
     if (n.includes('02')) return n.includes('(e)') || n.includes('_e') || n.includes('encabez') ? '02_fab_e' : '02_fab_d';
@@ -252,7 +256,7 @@ async function importarTabla(tabla, filas) {
                     });
             }
 
-        } else if (tabla === '04_reclamos') {
+        } else if (tabla === '10_motivo' || tabla === '04_reclamos') {
             await client.query(`CREATE TABLE IF NOT EXISTS reclamos_motivos (
                 id SERIAL PRIMARY KEY, id_access INTEGER, area VARCHAR(100) DEFAULT '',
                 detalle VARCHAR(255) NOT NULL, responsable VARCHAR(150) DEFAULT '',
@@ -302,6 +306,61 @@ async function importarTabla(tabla, filas) {
                 `INSERT INTO mermas (orden_produccion_id, estacion_id, causa, subcausa, area_texto, responsable_area, responsable_nombre, cantidad, observacion, m2_mermados, creado_por, created_at) VALUES `,
                 filasOk, 400, p => p);
             resumen.sin_orden = sinOrden;
+
+        } else if (tabla === '10_detalle') {
+            // LOS RECLAMOS Y DEVOLUCIONES: cada fila es un item de reclamo con
+            // fecha, motivo, responsable, estado y VALOR. Se cruzan con las
+            // ordenes para las medidas (4 unidades) y el cliente.
+            await client.query('ALTER TABLE reclamos_devoluciones ADD COLUMN IF NOT EXISTS id_access INTEGER');
+            await client.query('DELETE FROM reclamos_devoluciones WHERE id_access IS NOT NULL');
+            const ordMap = new Map();
+            const oDb = await client.query(`SELECT pedido_sap_id, item_numero, cliente, ancho, alto, cantidad, kilos
+                FROM produccion_ordenes WHERE pedido_sap_id IS NOT NULL`);
+            for (const o of oDb.rows) {
+                const k = txt(o.pedido_sap_id) + '|' + String(num(o.item_numero) || 1);
+                if (!ordMap.has(k)) ordMap.set(k, o);
+            }
+            const reclamos = [];
+            for (const d of filas) {
+                const u = num(d.Cantidad_Devuelta) || 1;
+                const ord = ordMap.get(txt(d.Ov) + '|' + String(num(d.Item) || 1)) || {};
+                const ancho = num(ord.ancho) || 0, alto = num(ord.alto) || 0;
+                const m2u = (ancho / 1000) * (alto / 1000);
+                const kgu = Number(ord.cantidad) > 0 ? (Number(ord.kilos) || 0) / Number(ord.cantidad) : 0;
+                const items = [{
+                    item: txt(d.Item), cantidad: u, ancho, alto,
+                    m2: Math.round(m2u * u * 10000) / 10000,
+                    kg: Math.round(kgu * u * 100) / 100,
+                    valor_unitario: num(d.Valor_Devolucion) || 0,
+                    descripcion: ''
+                }];
+                reclamos.push({
+                    idAccess: num(d.Id), fecha: fecha(d.Fecha_Devolucion),
+                    respIng: txt(d.Responsable_Ingreso) || null,
+                    cliente: txt(ord.cliente) || '',
+                    ov: txt(d.Ov), items: JSON.stringify(items),
+                    obs: txt(d.Observacion) || null,
+                    falla: txt(d.Responsable_Devolucion) || null,
+                    motivo: txt(d.Motivo) || null,
+                    // Estado de la devolucion del Access -> resolucion del sistema
+                    // (el campo tiene CHECK: '' | Aceptada Fabricacion nueva |
+                    //  Aceptada Reproceso | Rechazada)
+                    resolucion: ((e) => {
+                        const t = e.toLowerCase();
+                        return t.includes('rechaz') ? 'Rechazada'
+                            : t.includes('repro') ? 'Aceptada Reproceso'
+                            : t.includes('acept') ? 'Aceptada Fabricacion nueva' : '';
+                    })(txt(d.Estado_Devolucion)),
+                    estado: txt(d.Estado_Devolucion) ? 'FINALIZADO' : 'PENDIENTE',
+                    costo: num(d.Valor_Devolucion) || 0,
+                    fotos: txt(d.Registro) ? JSON.stringify([txt(d.Registro)]) : '[]'
+                });
+            }
+            resumen.insertadas = await insertarLotes(client,
+                `INSERT INTO reclamos_devoluciones (id_access, fecha_ingreso, responsable_ingreso, cliente, numero_orden, items, descripcion, detalle_reclamo, fotos, estado, responsable_falla, motivo, observacion_analisis, resolucion, costo_total) VALUES `,
+                reclamos, 200,
+                f => [f.idAccess, f.fecha, f.respIng, f.cliente, f.ov, f.items,
+                      f.obs, f.obs, f.fotos, f.estado, f.falla, f.motivo, f.obs, f.resolucion, f.costo]);
 
         } else {
             throw new Error('Tabla desconocida: ' + tabla);
