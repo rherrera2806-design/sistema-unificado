@@ -909,10 +909,10 @@ App.registerModule('historico', {
         return `
             <div class="hb-card">
                 <div class="hb-card-head"><span class="hb-card-title">Detalle de reposiciones</span><span class="hb-sub2">${this._num(det.length)} registros · valorizado ${this._num(valorTotal, 0)}</span></div>
-                <div class="hb-table-wrap" style="max-height:340px;overflow-y:auto"><table class="hb-table">
+                <div class="hb-table-wrap"><table class="hb-table">
                     <thead><tr><th class="sticky">Fecha</th><th>Enlace</th><th>Producto</th><th>Cliente</th><th>Causa</th><th>SubCausa</th><th>Estación</th><th>Cant.</th><th>Kilos</th><th>Valor $</th></tr></thead>
                     <tbody>
-                        ${det.slice(0, 400).map(r => `<tr>
+                        ${det.map(r => `<tr>
                             <td class="sticky">${escText((r.fecha || '').split('-').reverse().join('-'))}</td>
                             <td>${escText(r.enlace || '')}</td>
                             <td style="text-align:left;font-weight:400" title="${escText(r.descripcion || '')}">${escText((r.descripcion || '').slice(0, 42))}</td>
