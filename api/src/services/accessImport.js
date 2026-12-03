@@ -1,0 +1,320 @@
+// ============================================================
+// IMPORTACION DE TABLAS DE ACCESS (SYSPROD) desde el sistema
+// Cada tabla se importa completa y de forma RE-EJECUTABLE (borra y
+// reescribe su contenido historico): 01 ordenes, 02 fabricacion,
+// 03 producto terminado, 04 catalogo de motivos, 09 reposiciones.
+// ============================================================
+const { query, pool } = require('../config/database');
+
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+const txt = (v) => String(v == null ? '' : v).trim();
+const fecha = (v) => {
+    const s = txt(v);
+    if (!s) return null;
+    const d = new Date(s.replace(' ', 'T'));
+    return isNaN(d) ? null : s.slice(0, 19).replace('T', ' ');
+};
+
+// Mapeo de la maquina/area del Access a estaciones_maestras (id)
+function mapEstacion(texto) {
+    const t = txt(texto).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (!t || t === 'no encontrado' || t.includes('gastado')) return null;
+    if (t.includes('laminado') && (t.includes('corle') || t.includes('corte'))) return 11;
+    if (t.includes('corte')) return 1;
+    if (t.includes('templado') || t.includes('horno')) return 7;
+    if (t.includes('perf') || t.includes('taladro') || t.includes('mecanizado')) return 4;
+    if ((t.includes('pulido') && t.includes('cnc')) || t.includes('cnc glassman') || t.includes('cnc denver')) return 17;
+    if (t.includes('rect')) return t.includes('deway') ? 18 : 2;
+    if (t.includes('radio') || t.includes('pulpo') || t.includes('huincha') || t.includes('somaca') || t === 'pulido') return 3;
+    if (t.includes('pintado') && (t.includes('car') || t.includes('carroc'))) return 12;
+    if (t.includes('pintado')) return 6;
+    if (t.includes('armado')) return 8;
+    if (t.includes('laminado') || t.includes('vmglass') || t === 'laminado vm') return 9;
+    return null;
+}
+function normCausa(v) {
+    let c = txt(v);
+    if (!c) return 'Sin causa';
+    const alias = { 'fala de templado': 'Falla de templado', 'materia prima': 'Materia prima', 'dimensiona': 'Dimensional', 'error de plano': 'Error de plano', 'quiebre': 'Quiebre', 'raya': 'Raya', 'laminado': 'Laminado' };
+    const key = c.toLowerCase();
+    if (alias[key]) return alias[key];
+    return c.charAt(0).toUpperCase() + c.slice(1);
+}
+
+async function insertarLotes(client, sql, filas, tamLote, armarParams) {
+    let insertadas = 0;
+    for (let i = 0; i < filas.length; i += tamLote) {
+        const lote = filas.slice(i, i + tamLote);
+        const params = [];
+        const values = lote.map((f) => {
+            const p = armarParams(f);
+            p.forEach(v => params.push(v));
+            return `(${p.map((_, k) => `$${params.length - p.length + k + 1}`).join(',')})`;
+        }).join(',');
+        const r = await client.query(sql + values, params);
+        insertadas += r.rowCount;
+    }
+    return insertadas;
+}
+
+// Las tablas y como se importa cada una
+const TABLAS = {
+    '01_orden_e': { label: '01 · Órdenes de trabajo (E) — encabezados de pedido' },
+    '01_orden_d': { label: '01 · Órdenes de trabajo (D) — items/productos' },
+    '01_orden_n': { label: '01 · Órdenes de trabajo (N) — notas' },
+    '02_fab_e': { label: '02 · Registro de fabricación (E) — partes por estación' },
+    '02_fab_d': { label: '02 · Registro de fabricación (D) — detalle fabricado' },
+    '03_pt_e': { label: '03 · Producto terminado (E) — partes a bodega' },
+    '03_pt_d': { label: '03 · Producto terminado (D) — detalle entregado' },
+    '04_reclamos': { label: '04 · Reclamos — catálogo de motivos' },
+    '09_repo_e': { label: '09 · Reposición interna (E) — partes de merma' },
+    '09_repo_d': { label: '09 · Reposición interna (D) — detalle de merma' }
+};
+
+// Deteccion automatica de la tabla por el nombre del archivo exportado
+function detectarTabla(nombreArchivo) {
+    const n = String(nombreArchivo || '').toLowerCase();
+    if (n.includes('04')) return '04_reclamos';
+    if (n.includes('09')) return n.includes('(e)') || n.includes('_e') || n.includes('encabez') ? '09_repo_e' : '09_repo_d';
+    if (n.includes('02')) return n.includes('(e)') || n.includes('_e') || n.includes('encabez') ? '02_fab_e' : '02_fab_d';
+    if (n.includes('03')) return n.includes('(e)') || n.includes('_e') || n.includes('encabez') ? '03_pt_e' : '03_pt_d';
+    if (n.includes('01')) {
+        if (n.includes('(n)') || n.includes('_n')) return '01_orden_n';
+        return n.includes('(e)') || n.includes('_e') || n.includes('encabez') ? '01_orden_e' : '01_orden_d';
+    }
+    return null;
+}
+
+async function importarTabla(tabla, filas) {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        let resumen = { tabla, insertadas: 0 };
+
+        if (tabla === '01_orden_e') {
+            // Encabezados de pedido: inserta nuevos y completa los existentes
+            const existentes = await client.query('SELECT numero_pedido FROM pedidos');
+            const vistos = new Set(existentes.rows.map(r => txt(r.numero_pedido)));
+            const nuevos = [];
+            const completar = [];
+            for (const e of filas) {
+                const numero = txt(e.OV);
+                if (!numero) continue;
+                if (vistos.has(numero)) { completar.push(e); continue; }
+                vistos.add(numero);
+                nuevos.push(e);
+            }
+            resumen.insertadas = await insertarLotes(client,
+                `INSERT INTO pedidos (numero_pedido, cliente, vendedor, estado, fecha_subida, fecha_ingreso_sap, fecha_termino, fecha_revision, revisado_por, observacion, direccion, comuna, obra, zona, oc, tipo_orden, ruta, ov_repo, falla, cargo, id_access, es_historico) VALUES `,
+                nuevos, 400,
+                p => [txt(p.OV), txt(p.Cliente), txt(p.Vendedor) || 'SIN VENDEDOR', 'aprobado', fecha(p.FIngreso), fecha(p.FIngreso),
+                      fecha(p.FTermino), fecha(p.FProgramacion), txt(p.Estado) || null,
+                      [txt(p['Observación']), txt(p.Nota)].filter(Boolean).join(' | ') || null,
+                      txt(p.Direccion) || null, txt(p.Comuna) || null, txt(p.Obra) || null, txt(p.Zona) || null,
+                      txt(p.OC) || null, txt(p['Tipo_Orden']) || null, txt(p.Ruta) || null,
+                      txt(p.OVrepo) || null, txt(p.Falla) || null, txt(p.Cargo) || null, num(p.Id_Pedidos), true]);
+            // Completa los pedidos que ya existian en VitroFlow (sin pisar datos)
+            for (let i = 0; i < completar.length; i += 150) {
+                const lote = completar.slice(i, i + 150);
+                const params = [];
+                const values = lote.map((e) => {
+                    const p = [txt(e.OV), fecha(e.FIngreso), fecha(e.FTermino), txt(e.Direccion) || null,
+                        txt(e.Comuna) || null, txt(e.Obra) || null, txt(e.Zona) || null, txt(e.OC) || null,
+                        txt(e['Tipo_Orden']) || null, txt(e.Ruta) || null, txt(e.OVrepo) || null,
+                        txt(e.Falla) || null, txt(e.Cargo) || null, num(e.Id_Pedidos)];
+                    p.forEach(v => params.push(v));
+                    return `(${p.map((_, k) => `$${params.length - p.length + k + 1}`).join(',')})`;
+                }).join(',');
+                await client.query(`
+                    UPDATE pedidos ped SET
+                        fecha_ingreso_sap = COALESCE(ped.fecha_ingreso_sap, NULLIF(v.fing, '')::timestamp),
+                        fecha_termino = COALESCE(ped.fecha_termino, NULLIF(v.fter, '')::timestamp),
+                        direccion = COALESCE(ped.direccion, v.dir), comuna = COALESCE(ped.comuna, v.com),
+                        obra = COALESCE(ped.obra, v.obra), zona = COALESCE(ped.zona, v.zona),
+                        oc = COALESCE(ped.oc, v.oc), tipo_orden = COALESCE(ped.tipo_orden, v.tipo),
+                        ruta = COALESCE(ped.ruta, v.ruta), ov_repo = COALESCE(ped.ov_repo, v.ovr),
+                        falla = COALESCE(ped.falla, v.falla), cargo = COALESCE(ped.cargo, v.cargo),
+                        id_access = COALESCE(ped.id_access, NULLIF(v.ida, '')::integer)
+                    FROM (VALUES ${values}) AS v(num, fing, fter, dir, com, obra, zona, oc, tipo, ruta, ovr, falla, cargo, ida)
+                    WHERE ped.numero_pedido = v.num AND COALESCE(ped.es_historico, FALSE) = FALSE`, params);
+            }
+            resumen.completados = completar.length;
+
+        } else if (tabla === '01_orden_d') {
+            // Items: se RE-IMPORTAN todas las ordenes historicas (protegiendo
+            // las mermas que las referencian por ON DELETE CASCADE)
+            await client.query('DROP TABLE IF EXISTS _mermas_hist_bak');
+            await client.query(`CREATE TABLE _mermas_hist_bak AS
+                SELECT m.*, o.enlace_access AS enlace FROM mermas m
+                JOIN produccion_ordenes o ON o.id = m.orden_produccion_id
+                WHERE m.creado_por = 'MIGRACION_ACCESS'`);
+            await client.query('DELETE FROM produccion_ordenes WHERE es_historico = TRUE');
+            // Datos del encabezado (cliente/vendedor/fechas) por Id_Pedidos
+            const ordenes = await insertarLotes(client,
+                `INSERT INTO produccion_ordenes (pedido_sap_id, item_numero, codigo_producto, descripcion, cantidad, ancho, alto, metros_cuadrados, cliente, vendedor, fecha_ingreso_sap, fecha_entrega_pactada, estado_programacion, nota, orden_compra, procesos_plan, enlace_access, nivel_prioridad, es_compuesto, es_historico, created_at) VALUES `,
+                filas, 300,
+                d => {
+                    const ancho = num(d.Ancho) || 0, alto = num(d.Alto) || 0, cantidad = num(d.Un) || 1;
+                    return [txt(d.IdOV), num(d.Item) || 1, txt(d.IdSap), null, cantidad, ancho, alto,
+                        ((ancho / 1000) * (alto / 1000)) * cantidad,
+                        txt(d.Cliente) || '', txt(d.Vendedor) || null,
+                        fecha(d.FIngreso), fecha(d.FTermino), 'CERRADO',
+                        txt(d['Obs_detalle']) || null, txt(d['O/C']) || null,
+                        txt(d.Procesos) || null, txt(d.Enlace) || null,
+                        (num(d.Prioridad) >= 1 && num(d.Prioridad) <= 4) ? num(d.Prioridad) : 1,
+                        false, true, fecha(d.FIngreso)];
+                });
+            resumen.insertadas = ordenes;
+            // Kilos estimados con receta BOM (suma de espesores)
+            await client.query(`
+                UPDATE produccion_ordenes o SET kilos = ROUND((o.metros_cuadrados * r.esp_total * 2.5)::numeric, 2)
+                FROM (
+                    SELECT rb.codigo_sap_padre, SUM(mp.espesor_mm * COALESCE(rb.cantidad, 1)) AS esp_total
+                    FROM recetas_bom rb JOIN materias_primas mp ON mp.id = rb.materia_prima_id
+                    GROUP BY 1
+                ) r
+                WHERE o.es_historico = TRUE AND (o.kilos IS NULL OR o.kilos = 0)
+                  AND LOWER(TRIM(r.codigo_sap_padre)) = LOWER(TRIM(o.codigo_producto))`);
+            // Restaurar las mermas protegidas (re-vinculadas por enlace)
+            const resMer = await client.query(`
+                INSERT INTO mermas (orden_produccion_id, estacion_id, causa, subcausa, area_texto, responsable_area, responsable_nombre, cantidad, observacion, m2_mermados, creado_por, created_at)
+                SELECT o.id, b.estacion_id, b.causa, b.subcausa, b.area_texto, b.responsable_area, b.responsable_nombre, b.cantidad, b.observacion, b.m2_mermados, b.creado_por, b.created_at
+                FROM _mermas_hist_bak b
+                JOIN (SELECT enlace_access, MIN(id) AS id FROM produccion_ordenes
+                      WHERE es_historico = TRUE GROUP BY 1) o ON o.enlace_access = b.enlace`);
+            await client.query('DROP TABLE IF EXISTS _mermas_hist_bak');
+            resumen.mermas_restauradas = resMer.rowCount;
+
+        } else if (tabla === '01_orden_n') {
+            await client.query(`DELETE FROM pedido_historial WHERE accion = 'NOTA_HISTORICA_ACCESS'`);
+            const pedMap = new Map();
+            const pedDb = await client.query('SELECT id, id_access FROM pedidos WHERE id_access IS NOT NULL');
+            for (const p of pedDb.rows) pedMap.set(num(p.id_access), p.id);
+            const notas = filas.map(n => ({
+                pedidoId: pedMap.get(num(n.Id_Pedidos)),
+                fecha: fecha(n.Fecha),
+                resp: txt(n.Responsable),
+                nota: txt(n.Nota)
+            })).filter(n => n.pedidoId);
+            resumen.insertadas = await insertarLotes(client,
+                `INSERT INTO pedido_historial (pedido_id, accion, campos_despues, usuario, created_at) VALUES `,
+                notas, 200,
+                n => [n.pedidoId, 'NOTA_HISTORICA_ACCESS', JSON.stringify({ fecha: n.fecha, nota: n.nota }), n.resp, n.fecha]);
+
+        } else if (tabla === '02_fab_e' || tabla === '02_fab_d' || tabla === '03_pt_e' || tabla === '03_pt_d') {
+            // 02 y 03 se importan JUNTAS (el detalle referencia su encabezado)
+            const fabE = tabla === '02_fab_e' ? filas : null;
+            const fabD = tabla === '02_fab_d' ? filas : null;
+            const ptE = tabla === '03_pt_e' ? filas : null;
+            const ptD = tabla === '03_pt_d' ? filas : null;
+            if (fabE) {
+                await client.query('DELETE FROM fabricacion_historica WHERE es_historico = TRUE');
+                await client.query(`CREATE TABLE IF NOT EXISTS _fab_e_bak (id INTEGER, fecha TIMESTAMP, maquina VARCHAR(255), turno VARCHAR(255), hr_inicio TIMESTAMP, hr_termino TIMESTAMP, operador VARCHAR(255))`);
+                await client.query('DELETE FROM _fab_e_bak');
+                resumen.insertadas = await insertarLotes(client,
+                    'INSERT INTO _fab_e_bak (id, fecha, maquina, turno, hr_inicio, hr_termino, operador) VALUES ',
+                    fabE, 500,
+                    e => [num(e.Id), fecha(e.Fecha), txt(e.Maquina), txt(e.Turno), fecha(e['HrInicio']), fecha(e['HrTermino']), txt(e.Operador)]);
+            } else if (fabD) {
+                const partes = new Map();
+                const pDb = await client.query('SELECT id, fecha, maquina, turno, hr_inicio, hr_termino, operador FROM _fab_e_bak');
+                for (const p of pDb.rows) partes.set(num(p.id), p);
+                resumen.insertadas = await insertarLotes(client,
+                    `INSERT INTO fabricacion_historica (parte_id, fecha, turno, maquina, estacion_id, operador, hr_inicio, hr_termino, ov, item, unidades, hr_ingreso, enlace) VALUES `,
+                    fabD, 500,
+                    d => {
+                        const e = partes.get(num(d.ID_ERDF)) || {};
+                        return [num(d.ID_ERDF), fecha(e.fecha) || null, e.turno || null, e.maquina || null,
+                            mapEstacion(e.maquina), e.operador || null,
+                            fecha(e.hr_inicio) ? String(e.hr_inicio).slice(11, 19) : null,
+                            fecha(e.hr_termino) ? String(e.hr_termino).slice(11, 19) : null,
+                            txt(d.OV), num(d.Item) || 1, num(d.Unfab) || 0, fecha(d['Hr_ingreso']), txt(d.Enlace) || null];
+                    });
+            } else if (ptE) {
+                await client.query(`CREATE TABLE IF NOT EXISTS _pt_e_bak (id INTEGER, fecha TIMESTAMP, hora TIMESTAMP, responsable VARCHAR(100), atril VARCHAR(50))`);
+                await client.query('DELETE FROM _pt_e_bak');
+                resumen.insertadas = await insertarLotes(client,
+                    'INSERT INTO _pt_e_bak (id, fecha, hora, responsable, atril) VALUES ',
+                    ptE, 500,
+                    e => [num(e.Id), fecha(e.Fecha), fecha(e.Hora), txt(e.Responsable), txt(e.Atril)]);
+            } else if (ptD) {
+                await client.query('DELETE FROM producto_terminado_hist WHERE es_historico = TRUE');
+                const partes = new Map();
+                const pDb = await client.query('SELECT id, fecha, hora, responsable, atril FROM _pt_e_bak');
+                for (const p of pDb.rows) partes.set(num(p.id), p);
+                resumen.insertadas = await insertarLotes(client,
+                    `INSERT INTO producto_terminado_hist (parte_id, fecha, hora, responsable, atril, ov, item, cantidad, enlace) VALUES `,
+                    ptD, 500,
+                    d => {
+                        const e = partes.get(num(d.Id)) || {};
+                        return [num(d.Id), fecha(e.fecha) || null, fecha(e.hora) || null, e.responsable || null,
+                            e.atril || null, txt(d.Ov), num(d.Item) || 1, num(d.Entrega) || 0, txt(d.Enlace) || null];
+                    });
+            }
+
+        } else if (tabla === '04_reclamos') {
+            await client.query(`CREATE TABLE IF NOT EXISTS reclamos_motivos (
+                id SERIAL PRIMARY KEY, id_access INTEGER, area VARCHAR(100) DEFAULT '',
+                detalle VARCHAR(255) NOT NULL, responsable VARCHAR(150) DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
+            await client.query('DELETE FROM reclamos_motivos');
+            resumen.insertadas = await insertarLotes(client,
+                'INSERT INTO reclamos_motivos (id_access, area, detalle, responsable) VALUES ',
+                filas, 200, r => [num(r.Id), txt(r.Area), txt(r.Detalle), txt(r.IdResponsable)]);
+
+        } else if (tabla === '09_repo_e') {
+            await client.query(`CREATE TABLE IF NOT EXISTS _repo_e_bak (id INTEGER, fecha TIMESTAMP)`);
+            await client.query('DELETE FROM _repo_e_bak');
+            resumen.insertadas = await insertarLotes(client,
+                'INSERT INTO _repo_e_bak (id, fecha) VALUES ',
+                filas, 500, e => [num(e.Id), fecha(e.Fecha)]);
+
+        } else if (tabla === '09_repo_d') {
+            await client.query('ALTER TABLE mermas ADD COLUMN IF NOT EXISTS subcausa VARCHAR(150)');
+            await client.query('ALTER TABLE mermas ADD COLUMN IF NOT EXISTS area_texto VARCHAR(150)');
+            await client.query('ALTER TABLE mermas ADD COLUMN IF NOT EXISTS responsable_area VARCHAR(100)');
+            await client.query('ALTER TABLE mermas ADD COLUMN IF NOT EXISTS responsable_nombre VARCHAR(255)');
+            await client.query(`DELETE FROM mermas WHERE creado_por = 'MIGRACION_ACCESS'`);
+            const partes = new Map();
+            const pDb = await client.query('SELECT id, fecha FROM _repo_e_bak');
+            for (const p of pDb.rows) partes.set(num(p.id), p);
+            const ordMap = new Map();
+            const ordDb = await client.query('SELECT id, enlace_access, metros_cuadrados, cantidad FROM produccion_ordenes WHERE es_historico = TRUE');
+            for (const o of ordDb.rows) {
+                const k = txt(o.enlace_access);
+                if (k && !ordMap.has(k)) ordMap.set(k, o);
+            }
+            let sinOrden = 0;
+            const filasOk = [];
+            for (const d of filas) {
+                const e = partes.get(num(d.Idrepo)) || {};
+                const orden = ordMap.get(txt(d.Enlace));
+                if (!orden) { sinOrden++; continue; }
+                const cantidad = num(d.Cantidad) || 1;
+                const m2Unidad = Number(orden.cantidad) > 0 ? Number(orden.metros_cuadrados) / Number(orden.cantidad) : 0;
+                const obs = [txt(d.SubCausa), txt(d.Responsable) ? txt(d.Responsable) + ': ' + txt(d['NombreResponsable']) : txt(d['NombreResponsable']),
+                             txt(d.Area) ? 'Área: ' + txt(d.Area) : '', txt(d.Cara) ? 'Cara ' + txt(d.Cara) : ''].filter(Boolean).join(' | ');
+                filasOk.push([orden.id, mapEstacion(d.Area), normCausa(d.Causa), txt(d.SubCausa) || null, txt(d.Area) || null,
+                    txt(d.Responsable) || null, txt(d['NombreResponsable']) || null, cantidad, obs,
+                    Math.round(m2Unidad * cantidad * 10000) / 10000, 'MIGRACION_ACCESS', fecha(e.fecha)]);
+            }
+            resumen.insertadas = await insertarLotes(client,
+                `INSERT INTO mermas (orden_produccion_id, estacion_id, causa, subcausa, area_texto, responsable_area, responsable_nombre, cantidad, observacion, m2_mermados, creado_por, created_at) VALUES `,
+                filasOk, 400, p => p);
+            resumen.sin_orden = sinOrden;
+
+        } else {
+            throw new Error('Tabla desconocida: ' + tabla);
+        }
+
+        await client.query('COMMIT');
+        return resumen;
+    } catch (e) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw e;
+    } finally {
+        client.release();
+    }
+}
+
+module.exports = { TABLAS, detectarTabla, importarTabla };

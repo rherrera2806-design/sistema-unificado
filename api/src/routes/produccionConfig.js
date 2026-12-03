@@ -137,6 +137,26 @@ router.get('/api/produccion/subfamilias', canView, asyncHandler(async (req, res)
     res.json(r.rows);
 }));
 
+// ---- IMPORTAR DESDE ACCESS (SYSPROD): tablas exportadas a Excel/CSV ----
+const accessImport = require('../services/accessImport');
+const expressLib = require('express');
+
+router.get('/api/produccion/importar-access/tablas', canView, asyncHandler(async (req, res) => {
+    res.json({ tablas: accessImport.TABLAS });
+}));
+
+router.post('/api/produccion/importar-access', canCreate, expressLib.json({ limit: '500mb' }), asyncHandler(async (req, res) => {
+    let tabla = String(req.body.tabla || '').trim();
+    if (!tabla) tabla = accessImport.detectarTabla(req.body.archivo) || '';
+    const filas = req.body.filas;
+    if (!tabla) return res.status(400).json({ error: 'No se pudo detectar la tabla: selecciónala manualmente' });
+    if (!Array.isArray(filas) || !filas.length) return res.status(400).json({ error: 'El archivo está vacío o no se pudo leer' });
+    console.log('[ACCESS] Importando', tabla, filas.length, 'filas desde', req.body.archivo || 'archivo');
+    const r = await accessImport.importarTabla(tabla, filas);
+    console.log('[ACCESS] Resultado:', JSON.stringify(r));
+    res.json(r);
+}));
+
 router.put('/api/produccion/subfamilias/:id', canUpdate, asyncHandler(async (req, res) => {
     const famId = req.body.familia_id ? Number(req.body.familia_id) : null;
     const nombre = req.body.nombre !== undefined ? String(req.body.nombre || '').trim() : null;
