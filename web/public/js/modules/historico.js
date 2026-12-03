@@ -486,7 +486,7 @@ App.registerModule('historico', {
             mapa[k].m2 += Number(f.m2 || 0);
             mapa[k].ml += Number(f.ml || 0);
         }
-        const mps = Object.keys(mapa).sort((a, b) => mapa[b].kilos - mapa[a].kilos).slice(0, 20);
+        const mps = Object.keys(mapa).sort((a, b) => mapa[b].kilos - mapa[a].kilos);
         const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
         Object.values(mapa).forEach(v => { tot.unidades += v.unidades; tot.kilos += v.kilos; tot.m2 += v.m2; tot.ml += v.ml; });
         return `
@@ -589,7 +589,7 @@ App.registerModule('historico', {
             .hb-leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
             .hb-bottom{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:12px;align-items:start}
             .hb-col{display:flex;flex-direction:column;gap:12px}
-            .hb-table-wrap{max-height:320px;overflow-y:auto}
+            .hb-table-wrap{overflow-x:auto}
             .hb-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
             .hb-table th{position:sticky;top:0;background:#f8fafc;color:#64748b;font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;padding:9px 11px;text-align:right;border-bottom:2px solid #e2e8f0;white-space:nowrap}
             .hb-table th.sticky{left:0;text-align:left}
