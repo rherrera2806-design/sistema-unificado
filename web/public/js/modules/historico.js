@@ -1384,6 +1384,11 @@ App.registerModule('historico', {
         this._skipExtra = false;
     },
     setRecMetrica(m) { this._recMetrica = m; this._pintar(); },
+    // Uniformar etiquetas: primera letra mayuscula, resto minusculas
+    _tCase(s) {
+        const t = String(s == null ? '' : s).toLowerCase().trim();
+        return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+    },
     _recExtraHtml() {
         const datos = (this._rec && this._rec.detalle) || [];
         const cuenta = {};
@@ -1501,7 +1506,7 @@ App.registerModule('historico', {
         }
         const val = d => met === 'costo' ? d.costo : met === 'unidades' ? d.un : met === 'm2' ? d.m2 : met === 'kilos' ? d.kg : met === 'ml' ? d.ml : d.n;
         const filas = Object.keys(mapa).map(k => ({
-            etiqueta: Object.entries(variantes[k]).sort((a, b) => b[1] - a[1])[0][0],
+            etiqueta: this._tCase(Object.entries(variantes[k]).sort((a, b) => b[1] - a[1])[0][0]),
             n: mapa[k].n, v: val(mapa[k]), costo: mapa[k].costo
         })).sort((a, b) => b.v - a.v);
         const tot = { n: 0, v: 0, costo: 0 };
@@ -1543,11 +1548,11 @@ App.registerModule('historico', {
                             return `<tr>
                                 <td class="sticky">${this._num(r.numero_reclamo, 0)}</td>
                                 <td>${escText((r.fecha || '').split('-').reverse().join('-'))}</td>
-                                <td style="text-align:left;font-weight:400" title="${escText(r.cliente || '')}">${escText((r.cliente || '').slice(0, 26))}</td>
+                                <td style="text-align:left;font-weight:400" title="${escText(r.cliente || '')}">${escText(this._tCase((r.cliente || '').slice(0, 26)))}</td>
                                 <td>${escText(r.numero_orden || '')}</td>
-                                <td style="text-align:left;font-weight:400">${escText(r.motivo || '')}</td>
-                                <td style="text-align:left;font-weight:400">${escText(r.responsable_falla || '')}</td>
-                                <td style="text-align:left"><span class="hb-dot" style="background:${estCol(r.estado).includes('dcfce7') ? '#22c55e' : estCol(r.estado).includes('dbeafe') ? '#3b82f6' : estCol(r.estado).includes('fef3c7') ? '#f59e0b' : '#ef4444'}"></span>${escText(r.estado || '')}</td>
+                                <td style="text-align:left;font-weight:400">${escText(this._tCase(r.motivo || ''))}</td>
+                                <td style="text-align:left;font-weight:400">${escText(this._tCase(r.responsable_falla || ''))}</td>
+                                <td style="text-align:left"><span class="hb-dot" style="background:${estCol(r.estado).includes('dcfce7') ? '#22c55e' : estCol(r.estado).includes('dbeafe') ? '#3b82f6' : estCol(r.estado).includes('fef3c7') ? '#f59e0b' : '#ef4444'}"></span>${escText(this._tCase(r.estado || ''))}</td>
                                 <td>${this._num(u.un, 0)}</td>
                                 <td class="tot"><b>${this._num(r.costo_total, 0)}</b></td>
                             </tr>`;
