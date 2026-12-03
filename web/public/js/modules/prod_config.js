@@ -579,10 +579,10 @@ App.registerModule('prod_config', {
                     </div>
                     <div class="m-card-body" style="padding:0">
                         <div class="m-table-wrap"><table><thead><tr>
-                            <th>Subfamilia</th><th>Codigos</th><th>Asignar a familia</th>
+                            <th>Subfamilia</th><th>Codigos</th><th>Asignar a familia</th><th>Acciones</th>
                         </tr></thead><tbody>
                         ${sin.map(s => `<tr>
-                            <td><strong>${escapeHtml(s.nombre)}</strong></td>
+                            <td><strong style="cursor:pointer;color:#1d4ed8" title="Click para editar / eliminar" onclick="App.modules.prod_config.showSubfamiliaForm(${s.id})">${escapeHtml(s.nombre)}</strong></td>
                             <td>${s.codigos || 0}</td>
                             <td>
                                 <select class="form-control" style="max-width:300px;padding:6px 8px;font-size:11px" onchange="App.modules.prod_config.asignarSubfamilia(${s.id}, this.value)">
@@ -590,6 +590,7 @@ App.registerModule('prod_config', {
                                     ${this._familias.map(f => `<option value="${f.id}">${escapeHtml(f.codigo_familia + ' · ' + f.nombre_familia)}</option>`).join('')}
                                 </select>
                             </td>
+                            <td><button class="btn btn-outline" style="padding:5px 10px;font-size:10px;color:#dc2626;border-color:#fecaca" onclick="App.modules.prod_config.eliminarSubfamilia(${s.id})">Eliminar</button></td>
                         </tr>`).join('')}
                         </tbody></table></div>
                     </div>
