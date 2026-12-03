@@ -1740,7 +1740,7 @@ App.registerModule('historico', {
             <div class="hb-card" style="margin-top:12px">
                 <div class="hb-card-head"><span class="hb-card-title">Detalle de reclamos</span><span class="hb-sub2">${this._num(det.length)} reclamos</span></div>
                 <div class="hb-table-wrap"><table class="hb-table">
-                    <thead><tr><th class="sticky">N°</th><th style="text-align:left">Fecha</th><th style="text-align:left">Cliente</th><th>Orden</th><th style="text-align:left">Motivo</th><th style="text-align:left">Responsable</th><th style="text-align:left">Estado</th><th>Un</th><th>Costo $</th></tr></thead>
+                    <thead><tr><th class="sticky">N°</th><th style="text-align:left">Fecha</th><th style="text-align:left">Cliente</th><th>Orden</th><th>Item</th><th style="text-align:left">Motivo</th><th style="text-align:left">Responsable</th><th style="text-align:left">Estado</th><th>Un</th><th>Costo $</th></tr></thead>
                     <tbody>
                         ${det.map(r => {
                             const u = this._recUnidades(r);
@@ -1749,11 +1749,12 @@ App.registerModule('historico', {
                                 <td>${escText((r.fecha || '').split('-').reverse().join('-'))}</td>
                                 <td style="text-align:left;font-weight:400" title="${escText(r.cliente || '')}">${escText(this._tCase((r.cliente || '').slice(0, 26)))}</td>
                                 <td>${escText(r.numero_orden || '')}</td>
+                                <td class="dim">${escText(r.items_txt || '-')}</td>
                                 <td style="text-align:left;font-weight:400">${escText(this._tCase(r.motivo || ''))}</td>
                                 <td style="text-align:left;font-weight:400">${escText(this._tCase(r.responsable_falla || ''))}</td>
                                 <td style="text-align:left"><span class="hb-dot" style="background:${estCol(r.estado).includes('dcfce7') ? '#22c55e' : estCol(r.estado).includes('dbeafe') ? '#3b82f6' : estCol(r.estado).includes('fef3c7') ? '#f59e0b' : '#ef4444'}"></span>${escText(this._tCase(r.estado || ''))}</td>
                                 <td>${this._num(u.un, 0)}</td>
-                                <td class="tot"><b>${this._num(r.costo_total, 0)}</b></td>
+                                <td class="tot ${u.costo ? '' : 'dim'}"><b>${u.costo ? this._num(u.costo, 0) : 's/precio'}</b></td>
                             </tr>`;
                         }).join('')}
                     </tbody>

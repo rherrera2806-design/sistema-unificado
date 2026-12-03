@@ -359,7 +359,9 @@ router.get('/api/historico/reclamos', canView, async (req, res, next) => {
                     WHERE EXISTS (SELECT 1 FROM sap_precios sp2 WHERE sp2.pedido_sap_id = r.numero_orden
                         AND sp2.item_numero = COALESCE(NULLIF(it->>'item','')::int, 1))
                    ) AS items_con_precio,
-                   (SELECT COUNT(*) FROM jsonb_array_elements(COALESCE(r.items, '[]'::jsonb)) it) AS items_total
+                   (SELECT COUNT(*) FROM jsonb_array_elements(COALESCE(r.items, '[]'::jsonb)) it) AS items_total,
+                   (SELECT string_agg(DISTINCT NULLIF(TRIM(it->>'item'), ''), ', ')
+                    FROM jsonb_array_elements(COALESCE(r.items, '[]'::jsonb)) it) AS items_txt
             FROM reclamos_devoluciones r
             LEFT JOIN LATERAL (
                 SELECT o2.vendedor FROM produccion_ordenes o2
