@@ -1701,7 +1701,7 @@ App.registerModule('historico', {
             variantes[k][crudo] = (variantes[k][crudo] || 0) + 1;
             const u = this._recUnidades(r);
             mapa[k].n++;
-            mapa[k].costo += Number(r.costo_total || 0);
+            mapa[k].costo += u.costo;
             mapa[k].un += u.un; mapa[k].kg += u.kg;
         }
         const filas = Object.keys(mapa).map(k => ({
