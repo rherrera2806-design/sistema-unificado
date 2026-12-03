@@ -528,6 +528,7 @@ App.registerModule('prod_config', {
                 </div>
 
                 <div class="m-actions">
+                    <button class="btn btn-outline" style="white-space:nowrap;padding:8px 14px;font-size:11px" onclick="App.modules.prod_config.showSubfamiliaForm()">+ Nueva Subfamilia</button>
                     <button class="btn btn-accent" style="white-space:nowrap;padding:8px 14px;font-size:11px" onclick="App.modules.prod_config.showFamiliaForm()"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Nuevo</button>
                 </div>
 
@@ -543,7 +544,7 @@ App.registerModule('prod_config', {
                             <tbody>${this._familias.map(f => {
                                 const estNames = (f.estaciones_base || []).map(e => `<span class="status-badge status-programada" style="margin:1px;font-size:10px">${escText(e.nombre_estacion)}</span>`).join(' ');
                                 const subs = (this._subfamilias || []).filter(s => s.familia_id === f.id);
-                                const subNames = subs.map(s => `<span class="status-badge" style="margin:1px;font-size:10px;background:#e0e7ff;color:#3730a3">${escText(s.nombre)}${s.codigos ? ' <b>(' + s.codigos + ')</b>' : ''}</span>`).join(' ');
+                                const subNames = subs.map(s => `<span class="status-badge" style="margin:1px;font-size:10px;background:#e0e7ff;color:#3730a3;cursor:pointer" title="Click: editar / mover de familia / eliminar" onclick="App.modules.prod_config.showSubfamiliaForm(${s.id})">${escText(s.nombre)}${s.codigos ? ' <b>(' + s.codigos + ')</b>' : ''}</span>`).join(' ');
                                 return `<tr>
                                     <td><strong>${escapeHtml(f.codigo_familia)}</strong></td>
                                     <td>${escapeHtml(f.nombre_familia)}</td>
@@ -602,6 +603,58 @@ App.registerModule('prod_config', {
                 body: JSON.stringify({ familia_id: famId ? Number(famId) : null })
             }));
             App.showAlert('Subfamilia asignada a la familia');
+            this.loadFamilias();
+        } catch (e) { App.showAlert('Error: ' + e.message, 'danger'); }
+    },
+
+    // Modal CREAR / EDITAR subfamilia: cambia nombre, la mueve de familia o la elimina
+    showSubfamiliaForm(id) {
+        const s = id ? (this._subfamilias || []).find(x => x.id === id) : null;
+        App.showModal(`
+            <div class="m-card">
+                <div class="m-card-header" style="padding:8px 14px;font-size:12px;font-weight:700">${s ? 'Editar' : 'Nueva'} Subfamilia</div>
+                <div class="m-card-body" style="padding:12px 14px">
+                    <div class="form-group"><label>Nombre *</label><input class="form-control" id="subfNombre" value="${s ? escAttr(s.nombre) : ''}" placeholder="Ej: Templado Plano - Pintado Rojo"></div>
+                    <div class="form-group"><label>Familia (a la que pertenece)</label>
+                        <select class="form-control" id="subfFamilia">
+                            <option value="">-- Sin familia --</option>
+                            ${this._familias.map(f => `<option value="${f.id}" ${s && s.familia_id === f.id ? 'selected' : ''}>${escapeHtml(f.codigo_familia + ' · ' + f.nombre_familia)}</option>`).join('')}
+                        </select>
+                    </div>
+                    <p style="font-size:10px;color:#64748b;margin:6px 0 0">Al cambiar la familia, la subfamilia se mueve completo (sus codigos la siguen).</p>
+                </div>
+                <div style="display:flex;gap:8px;justify-content:flex-end;padding:10px 14px;border-top:1px solid #e2e8f0">
+                    ${s ? `<button class="btn" style="margin-right:auto;color:#dc2626;border-color:#fecaca" onclick="App.modules.prod_config.eliminarSubfamilia(${s.id})">Eliminar</button>` : ''}
+                    <button class="btn btn-outline" onclick="App.hideModal()">Cancelar</button>
+                    <button class="btn btn-accent" onclick="App.modules.prod_config.guardarSubfamilia(${s ? s.id : 'null'})">Guardar</button>
+                </div>
+            </div>`);
+    },
+
+    async guardarSubfamilia(id) {
+        const nombre = (document.getElementById('subfNombre') ? document.getElementById('subfNombre').value : '').trim();
+        const famSel = document.getElementById('subfFamilia');
+        const famId = famSel ? famSel.value : '';
+        if (!nombre) { App.showAlert('El nombre es obligatorio', 'danger'); return; }
+        try {
+            const body = JSON.stringify({ nombre, familia_id: famId ? Number(famId) : null });
+            if (id) {
+                await apiJson(await fetch('/api/produccion/subfamilias/' + id, { method: 'PUT', headers: this._headers(), body }));
+            } else {
+                await apiJson(await fetch('/api/produccion/subfamilias', { method: 'POST', headers: this._headers(), body }));
+            }
+            App.hideModal();
+            App.showAlert('Subfamilia guardada');
+            this.loadFamilias();
+        } catch (e) { App.showAlert('Error: ' + e.message, 'danger'); }
+    },
+
+    async eliminarSubfamilia(id) {
+        if (!await App.confirm('¿Eliminar esta subfamilia?')) return;
+        try {
+            await apiJson(await fetch('/api/produccion/subfamilias/' + id, { method: 'DELETE', headers: this._headers() }));
+            App.hideModal();
+            App.showAlert('Subfamilia eliminada');
             this.loadFamilias();
         } catch (e) { App.showAlert('Error: ' + e.message, 'danger'); }
     },

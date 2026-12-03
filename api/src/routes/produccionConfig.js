@@ -139,11 +139,31 @@ router.get('/api/produccion/subfamilias', canView, asyncHandler(async (req, res)
 
 router.put('/api/produccion/subfamilias/:id', canUpdate, asyncHandler(async (req, res) => {
     const famId = req.body.familia_id ? Number(req.body.familia_id) : null;
+    const nombre = req.body.nombre !== undefined ? String(req.body.nombre || '').trim() : null;
     if (famId) {
         const existe = await query('SELECT 1 FROM familias_producto WHERE id = $1', [famId]);
         if (!existe.rows.length) return res.status(400).json({ error: 'La familia no existe' });
     }
-    await query('UPDATE familia_subfamilias SET familia_id = $1 WHERE id = $2', [famId, Number(req.params.id)]);
+    if (nombre !== null && !nombre) return res.status(400).json({ error: 'El nombre no puede estar vacio' });
+    if (nombre !== null) {
+        await query('UPDATE familia_subfamilias SET familia_id = $1, nombre = $2 WHERE id = $3', [famId, nombre, Number(req.params.id)]);
+    } else {
+        await query('UPDATE familia_subfamilias SET familia_id = $1 WHERE id = $2', [famId, Number(req.params.id)]);
+    }
+    res.json({ ok: true });
+}));
+
+router.post('/api/produccion/subfamilias', canCreate, asyncHandler(async (req, res) => {
+    const nombre = String(req.body.nombre || '').trim();
+    if (!nombre) return res.status(400).json({ error: 'El nombre es obligatorio' });
+    const famId = req.body.familia_id ? Number(req.body.familia_id) : null;
+    const r = await query(
+        'INSERT INTO familia_subfamilias (familia_id, nombre) VALUES ($1, $2) RETURNING id', [famId, nombre]);
+    res.json({ ok: true, id: r.rows[0].id });
+}));
+
+router.delete('/api/produccion/subfamilias/:id', canDelete, asyncHandler(async (req, res) => {
+    await query('DELETE FROM familia_subfamilias WHERE id = $1', [Number(req.params.id)]);
     res.json({ ok: true });
 }));
 
