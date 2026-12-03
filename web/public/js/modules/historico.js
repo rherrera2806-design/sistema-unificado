@@ -696,49 +696,46 @@ App.registerModule('historico', {
             </div>`;
     },
 
-    // ---------- Tabla Grupo × Año (4 unidades) ----------
+    // ---------- Tabla Grupo × Año (la métrica seleccionada) ----------
     _tablaGrupoAnio(filas) {
         const mapa = {};
         for (const f of filas) {
             const a = (f.mes || '').slice(0, 4);
             const k = f.grupo || 'Sin grupo';
             mapa[k] = mapa[k] || {};
-            mapa[k][a] = mapa[k][a] || { unidades: 0, kilos: 0, m2: 0, ml: 0 };
-            mapa[k][a].unidades += Number(f.unidades || 0);
-            mapa[k][a].kilos += Number(f.kilos || 0);
-            mapa[k][a].m2 += Number(f.m2 || 0);
-            mapa[k][a].ml += Number(f.ml || 0);
+            mapa[k][a] = (mapa[k][a] || 0) + this._metricaVal(f);
         }
         const anios = [...new Set(filas.map(f => (f.mes || '').slice(0, 4)))].sort();
         const grupos = Object.keys(mapa).sort((a, b) => {
-            const sa = anios.reduce((s, an) => s + ((mapa[a][an] && mapa[a][an].kilos) || 0), 0);
-            const sb = anios.reduce((s, an) => s + ((mapa[b][an] && mapa[b][an].kilos) || 0), 0);
+            const sa = anios.reduce((s, an) => s + (mapa[a][an] || 0), 0);
+            const sb = anios.reduce((s, an) => s + (mapa[b][an] || 0), 0);
             return sb - sa;
         });
+        const etiqueta = { kilos: 'Tons', unidades: 'Un', m2: 'M²', ml: 'ml' }[this._metrica];
+        const dec = this._metrica === 'kilos' ? 1 : 0;
         const tot = {};
-        for (const an of anios) tot[an] = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
-        const met = this._metrica;
-        const val = d => met === 'kilos' ? d.kilos / 1000 : d[met];
+        for (const an of anios) tot[an] = grupos.reduce((s, g) => s + (mapa[g][an] || 0), 0);
+        const granTotal = anios.reduce((s, an) => s + tot[an], 0);
         return `
             <div class="hb-card">
-                <div class="hb-card-head"><span class="hb-card-title">Grupo × Año · las 4 unidades</span></div>
+                <div class="hb-card-head">
+                    <span class="hb-card-title">Grupo × Año · ${etiqueta}</span>
+                    <div class="hb-chips">${['kilos', 'unidades', 'm2', 'ml'].map(m => `<button class="hb-chip ${this._metrica === m ? 'on' : ''}" onclick="App.modules.historico.setMetrica('${m}')">${m === 'kilos' ? 'Tons' : m === 'unidades' ? 'Un' : m === 'm2' ? 'M²' : 'ml'}</button>`).join('')}</div>
+                </div>
                 <div class="hb-table-wrap"><table class="hb-table">
-                    <thead><tr><th class="sticky">Grupo</th>${anios.map(a => `<th colspan="4">${a}</th>`).join('')}</tr>
-                        <tr><th class="sticky"></th>${anios.map(() => '<th>Un</th><th>M²</th><th>Tons</th><th>ml</th>').join('')}</tr></thead>
+                    <thead><tr><th class="sticky">Grupo</th>${anios.map(a => `<th>${a}</th>`).join('')}<th class="tot">Total</th></tr></thead>
                     <tbody>
                         ${grupos.map(g => `<tr>
                             <td class="sticky name"><i class="hb-dot" style="background:${this._col(g)}"></i>${escText(g)}</td>
                             ${anios.map(a => {
-                                const d = mapa[g][a] || { unidades: 0, kilos: 0, m2: 0, ml: 0 };
-                                tot[a].unidades += d.unidades; tot[a].kilos += d.kilos; tot[a].m2 += d.m2; tot[a].ml += d.ml;
-                                return `<td class="${d.unidades ? '' : 'dim'}">${this._num(d.unidades, 0)}</td>
-                                    <td class="${d.m2 ? '' : 'dim'}">${this._num(d.m2, 0)}</td>
-                                    <td class="${d.kilos ? '' : 'dim'}"><b>${this._num(d.kilos / 1000, 1)}</b></td>
-                                    <td class="${d.ml ? '' : 'dim'}">${this._num(d.ml, 0)}</td>`;
+                                const v = mapa[g][a] || 0;
+                                return `<td class="${v ? '' : 'dim'}"><b>${this._num(v, dec)}</b></td>`;
                             }).join('')}
+                            <td class="tot"><b>${this._num(anios.reduce((s, a) => s + (mapa[g][a] || 0), 0), dec)}</b></td>
                         </tr>`).join('')}
                         <tr class="total-row"><td class="sticky">Total</td>
-                            ${anios.map(a => `<td>${this._num(tot[a].unidades, 0)}</td><td>${this._num(tot[a].m2, 0)}</td><td>${this._num(tot[a].kilos / 1000, 1)}</td><td>${this._num(tot[a].ml, 0)}</td>`).join('')}
+                            ${anios.map(a => `<td>${this._num(tot[a], dec)}</td>`).join('')}
+                            <td class="tot">${this._num(granTotal, dec)}</td>
                         </tr>
                     </tbody>
                 </table></div>
