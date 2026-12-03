@@ -603,8 +603,14 @@ App.registerModule('historico', {
             datos[a][m] = (datos[a][m] || 0) + this._metricaVal(f);
         }
         const valores = anios.flatMap(a => meses.map(m => (datos[a] && datos[a][m]) || 0));
-        const maxY = Math.max(...valores, 1);
-        const minY = 0;
+        const conDatos = valores.filter(v => v > 0);
+        const maxDato = Math.max(...valores, 1);
+        const minDato = conDatos.length ? Math.min(...conDatos) : 0;
+        // Escala con ZOOM al rango de datos (como el Power BI original): las
+        // variaciones mes a mes se ven ampliadas en vez de aplanadas contra el 0
+        const rango = (maxDato - minDato) || maxDato * 0.2 || 1;
+        const maxY = maxDato + rango * 0.12;
+        const minY = Math.max(0, minDato - rango * 0.12);
         const W = 980, H = 320, padL = 52, padR = 24, padT = 26, padB = 42;
         const px = i => padL + (meses.length > 1 ? (i / (meses.length - 1)) * (W - padL - padR) : (W - padL - padR) / 2);
         const py = v => padT + (1 - (v - minY) / ((maxY - minY) || 1)) * (H - padT - padB);
@@ -620,19 +626,22 @@ App.registerModule('historico', {
                     <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;font-family:inherit">
                         ${[0, 0.25, 0.5, 0.75, 1].map(p => {
                             const y = padT + p * (H - padT - padB);
-                            const v = maxY * (1 - p);
+                            const v = minY + (maxY - minY) * (1 - p);
                             return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>
                                     <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#94a3b8">${this._num(v, v >= 100 ? 0 : 1)}</text>`;
                         }).join('')}
                         ${meses.map((m, i) => `<text x="${px(i)}" y="${H - 14}" text-anchor="middle" font-size="11" fill="#64748b">${nombres[m - 1]}</text>`).join('')}
-                        ${anios.map(a => {
+                        ${anios.map((a, ai) => {
                             const pts = meses.map((m, i) => [px(i), py((datos[a] && datos[a][m]) || 0)]);
                             const linea = pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+                            // Etiqueta alternada por ano (arriba/abajo) para no
+                            // encimarlas cuando las lineas se cruzan
+                            const off = ai % 2 === 0 ? -11 : 17;
                             return `<polyline points="${linea}" fill="none" stroke="${colorDe(a)}" stroke-width="3" stroke-linejoin="round"/>`
                                 + meses.map((m, i) => {
                                     const v = (datos[a] && datos[a][m]) || 0;
-                                    return `<circle cx="${pts[i][0]}" cy="${pts[i][1]}" r="4" fill="${colorDe(a)}"/>`
-                                        + `<text x="${pts[i][0]}" y="${pts[i][1] - 10}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${colorDe(a)}">${this._num(v, v >= 100 ? 0 : 1)}</text>`;
+                                    return `<circle cx="${pts[i][0]}" cy="${pts[i][1]}" r="4.5" fill="${colorDe(a)}"><title>${escText(a)} · ${nombres[m - 1]}: ${this._num(v, 1)} ${etiqueta}</title></circle>`
+                                        + `<text x="${pts[i][0]}" y="${pts[i][1] + off}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${colorDe(a)}">${this._num(v, v >= 100 ? 0 : 1)}</text>`;
                                 }).join('');
                         }).join('')}
                     </svg>
