@@ -889,34 +889,38 @@ App.registerModule('historico', {
     },
 
     _tablaRepo(titulo, det, campoFn, colCant, colKg, conColores) {
+        // Selector de la unidad a mostrar (Un/M2/Kilos/ml) pero el VALOR $ SIEMPRE
+        const met = (this._repoMetrica && this._repoMetrica !== 'valor') ? this._repoMetrica : 'kilos';
+        const etiqueta = { kilos: 'Kilos', unidades: 'Un', m2: 'M²', ml: 'ml' }[met];
+        const val = r => met === 'unidades' ? Number(r.cantidad || 0)
+            : met === 'm2' ? Number(r.m2_mermados || 0)
+            : met === 'ml' ? Number(r.ml_merma || 0)
+            : Number(r.kilos_merma || 0);
         const mapa = {};
         for (const r of det) {
             const k = campoFn(r) || 'Sin dato';
-            if (!mapa[k]) mapa[k] = { cantidad: 0, kilos: 0, m2: 0, ml: 0, valor: 0 };
-            mapa[k].cantidad += Number(r.cantidad || 0);
-            mapa[k].kilos += (Number(r.kilos_merma) || 0);
-            mapa[k].m2 += (Number(r.m2_mermados) || 0);
-            mapa[k].ml += (Number(r.ml_merma) || 0);
+            if (!mapa[k]) mapa[k] = { v: 0, valor: 0 };
+            mapa[k].v += val(r);
             mapa[k].valor += r.valor != null ? Number(r.valor || 0) : 0;
         }
-        const filas = Object.entries(mapa).sort((a, b) => b[1].valor - a[1].valor || b[1].kilos - a[1].kilos);
-        const tot = { cantidad: 0, kilos: 0, m2: 0, ml: 0, valor: 0 };
-        filas.forEach(([, v]) => { tot.cantidad += v.cantidad; tot.kilos += v.kilos; tot.m2 += v.m2; tot.ml += v.ml; tot.valor += v.valor; });
+        const filas = Object.entries(mapa).sort((a, b) => b[1].valor - a[1].valor || b[1].v - a[1].v);
+        const tot = { v: 0, valor: 0 };
+        filas.forEach(([, v]) => { tot.v += v.v; tot.valor += v.valor; });
         return `
             <div class="hb-card">
-                <div class="hb-card-head"><span class="hb-card-title">${titulo}</span><span class="hb-sub2">las 4 unidades · valor</span></div>
+                <div class="hb-card-head">
+                    <span class="hb-card-title">${titulo}</span>
+                    <div class="hb-chips">${[['unidades', 'Un'], ['m2', 'M²'], ['kilos', 'Kilos'], ['ml', 'ml']].map(([m, l]) => `<button class="hb-chip ${met === m ? 'on' : ''}" onclick="App.modules.historico.setRepoMetrica('${m}')">${l}</button>`).join('')}</div>
+                </div>
                 <div class="hb-table-wrap"><table class="hb-table">
-                    <thead><tr><th class="sticky">${titulo.split(' ')[0]}</th><th>Un</th><th>M²</th><th>Kilos</th><th>ml</th><th>Valor $</th></tr></thead>
+                    <thead><tr><th class="sticky">${titulo.split(' ')[0]}</th><th>${etiqueta}</th><th class="tot">Valor $</th></tr></thead>
                     <tbody>
                         ${filas.map(([k, v]) => `<tr>
                             <td class="sticky name">${conColores ? `<i class="hb-dot" style="background:${this._col(k)}"></i>` : ''}${escText(k)}</td>
-                            <td>${this._num(v.cantidad, 0)}</td>
-                            <td>${this._num(v.m2, 0)}</td>
-                            <td><b>${this._num(v.kilos, 0)}</b></td>
-                            <td>${this._num(v.ml, 0)}</td>
-                            <td class="${v.valor ? '' : 'dim'}">${v.valor ? this._num(v.valor, 0) : 's/precio'}</td>
+                            <td><b>${this._num(v.v, 0)}</b></td>
+                            <td class="tot ${v.valor ? '' : 'dim'}">${v.valor ? this._num(v.valor, 0) : 's/precio'}</td>
                         </tr>`).join('')}
-                        <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.cantidad, 0)}</td><td>${this._num(tot.m2, 0)}</td><td>${this._num(tot.kilos, 0)}</td><td>${this._num(tot.ml, 0)}</td><td>${this._num(tot.valor, 0)}</td></tr>
+                        <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.v, 0)}</td><td>${this._num(tot.valor, 0)}</td></tr>
                     </tbody>
                 </table></div>
             </div>`;
