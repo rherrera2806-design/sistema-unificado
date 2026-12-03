@@ -6,6 +6,7 @@
 // y distribucion por grupo.
 // ============================================================
 App.registerModule('historico', {
+    _tab: 'kpi',
     _filas: [],
     _dias: 0,
     _meses: 0,
@@ -41,7 +42,8 @@ App.registerModule('historico', {
                 </div>
             </div>
             <div class="hb-tabs">
-                <button class="hb-tab active">📊 KPI Fabricado</button>
+                <button class="hb-tab ${this._tab === 'kpi' ? 'active' : ''}" data-tab="kpi" onclick="App.modules.historico.tab('kpi')">📊 KPI Fabricado</button>
+                <button class="hb-tab ${this._tab === 'comparativo' ? 'active' : ''}" data-tab="comparativo" onclick="App.modules.historico.tab('comparativo')">📈 Comparativo por Año</button>
             </div>
             <div class="hb-filtros" id="hbFiltros">
                 <div class="hb-filtros-head">
@@ -181,6 +183,11 @@ App.registerModule('historico', {
         this._pintarFiltros();
         this._pintar();
     },
+    tab(t) {
+        this._tab = t;
+        document.querySelectorAll('.hb-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+        this._pintar();
+    },
     toggleFiltros() {
         const cont = document.getElementById('hbFiltros');
         const btn = document.getElementById('hbFiltrosBtn');
@@ -236,6 +243,7 @@ App.registerModule('historico', {
         if (!body) return;
         const filas = this._filtradas();
         if (!filas.length) { body.innerHTML = '<div class="hb-loading">Sin datos con los filtros seleccionados</div>'; return; }
+        if (this._tab === 'comparativo') { body.innerHTML = this._pintarComparativo(filas); return; }
 
         const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
         for (const f of filas) {
@@ -510,6 +518,224 @@ App.registerModule('historico', {
             </div>`;
     },
 
+    // ============================================================
+    // COMPARATIVO POR AÑO: produccion año a año por grupo y totales
+    // (misma fuente que KPI Fabricado: partes de entrega a bodega)
+    // ============================================================
+    _metricaVal(f) {
+        return this._metrica === 'kilos' ? Number(f.kilos || 0) / 1000 : Number(f[this._metrica] || 0);
+    },
+    _pintarComparativo(filas) {
+        return `
+            ${this._graficoAniosGrupo(filas)}
+            <div class="hb-bottom" style="grid-template-columns:1.7fr 1fr">
+                ${this._graficoLineasAnios(filas)}
+                ${this._tablaDifAnios(filas)}
+            </div>
+            ${this._tablaGrupoAnio(filas)}`;
+    },
+
+    // ---------- Barras apiladas: producción por AÑO y grupo ----------
+    _graficoAniosGrupo(filas) {
+        const metrica = this._metrica;
+        const unidadFmt = { kilos: ' t', unidades: ' und', m2: ' m²', ml: ' ml' };
+        const etiquetas = { kilos: 'TONELADAS POR AÑO Y GRUPO', unidades: 'UNIDADES POR AÑO Y GRUPO', m2: 'M² POR AÑO Y GRUPO', ml: 'METROS LINEALES POR AÑO Y GRUPO' };
+        const porAnio = {};
+        const gruposSet = new Set();
+        for (const f of filas) {
+            const a = (f.mes || '').slice(0, 4);
+            const v = this._metricaVal(f);
+            porAnio[a] = porAnio[a] || { total: 0, porGrupo: {} };
+            porAnio[a].porGrupo[f.grupo] = (porAnio[a].porGrupo[f.grupo] || 0) + v;
+            porAnio[a].total += v;
+            gruposSet.add(f.grupo);
+        }
+        const anios = Object.keys(porAnio).sort();
+        const max = Math.max(...anios.map(a => porAnio[a].total), 1);
+        const grupos = [...gruposSet].sort((a, b) => {
+            const sa = anios.reduce((s, a) => s + (porAnio[a].porGrupo[a] || 0), 0);
+            const sb = anios.reduce((s, a) => s + (porAnio[a].porGrupo[b] || 0), 0);
+            return sb - sa;
+        });
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head">
+                    <span class="hb-card-title">${etiquetas[metrica]}</span>
+                    <div class="hb-chips">${['kilos', 'unidades', 'm2', 'ml'].map(m => `<button class="hb-chip ${metrica === m ? 'on' : ''}" onclick="App.modules.historico.setMetrica('${m}')">${m === 'kilos' ? 'Tons' : m === 'unidades' ? 'Un' : m === 'm2' ? 'M²' : 'ml'}</button>`).join('')}</div>
+                </div>
+                <div class="hb-chart">
+                    <div class="hb-bars anios">
+                        ${anios.map(a => {
+                            const d = porAnio[a];
+                            return `<div class="hb-bar-col">
+                                <div class="hb-bar-total">${this._num(d.total, d.total >= 100 ? 0 : 1)}</div>
+                                <div class="hb-bar" style="height:${Math.max((d.total / max) * 100, 2)}%">
+                                    ${grupos.map(g => {
+                                        const v = d.porGrupo[g] || 0;
+                                        if (!v) return '';
+                                        return `<div class="hb-seg" style="flex:${v};background:${this._col(g)}" title="${escText(g)}: ${this._num(v, 1)}${unidadFmt[metrica]}">
+                                            <span class="hb-seg-val" style="color:${this._textoSeg(this._col(g))}">${this._num(v, v >= 100 ? 0 : 1)}</span>
+                                        </div>`;
+                                    }).join('')}
+                                </div>
+                                <div class="hb-bar-lbl anio">${a}</div>
+                            </div>`;
+                        }).join('')}
+                    </div>
+                    <div class="hb-legend">${grupos.map(g => `<span class="hb-leg"><i style="background:${this._col(g)}"></i>${escText(g)}</span>`).join('')}</div>
+                </div>
+            </div>`;
+    },
+
+    // ---------- Líneas: comparativo año por mes ----------
+    _graficoLineasAnios(filas) {
+        const metrica = this._metrica;
+        const etiqueta = { kilos: 'Tons', unidades: 'Un', m2: 'M²', ml: 'ml' }[metrica];
+        const nombres = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+        const meses = this._mesSel.length ? [...this._mesSel].sort((a, b) => a - b) : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        const anios = this._anios.length ? [...this._anios].sort() : [...new Set(filas.map(f => (f.mes || '').slice(0, 4)))].sort().slice(-3);
+        const datos = {};
+        for (const f of filas) {
+            const a = (f.mes || '').slice(0, 4);
+            const m = Number((f.mes || '').slice(5, 7));
+            if (!anios.includes(a) || !meses.includes(m)) continue;
+            datos[a] = datos[a] || {};
+            datos[a][m] = (datos[a][m] || 0) + this._metricaVal(f);
+        }
+        const valores = anios.flatMap(a => meses.map(m => (datos[a] && datos[a][m]) || 0));
+        const maxY = Math.max(...valores, 1);
+        const minY = 0;
+        const W = 980, H = 320, padL = 52, padR = 24, padT = 26, padB = 42;
+        const px = i => padL + (meses.length > 1 ? (i / (meses.length - 1)) * (W - padL - padR) : (W - padL - padR) / 2);
+        const py = v => padT + (1 - (v - minY) / ((maxY - minY) || 1)) * (H - padT - padB);
+        const colAnio = ['#1e3a8a', '#22c55e', '#f59e0b', '#67e8f9', '#e11d48', '#8b5cf6'];
+        const colorDe = a => colAnio[anios.indexOf(a) % colAnio.length];
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head">
+                    <span class="hb-card-title">Comparativo año por mes · ${etiqueta}</span>
+                    <div class="hb-chips">${anios.map(a => `<span class="hb-chip on" style="background:${colorDe(a)};border-color:${colorDe(a)};cursor:default">${a}</span>`).join('')}</div>
+                </div>
+                <div class="hb-chart">
+                    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;font-family:inherit">
+                        ${[0, 0.25, 0.5, 0.75, 1].map(p => {
+                            const y = padT + p * (H - padT - padB);
+                            const v = maxY * (1 - p);
+                            return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>
+                                    <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#94a3b8">${this._num(v, v >= 100 ? 0 : 1)}</text>`;
+                        }).join('')}
+                        ${meses.map((m, i) => `<text x="${px(i)}" y="${H - 14}" text-anchor="middle" font-size="11" fill="#64748b">${nombres[m - 1]}</text>`).join('')}
+                        ${anios.map(a => {
+                            const pts = meses.map((m, i) => [px(i), py((datos[a] && datos[a][m]) || 0)]);
+                            const linea = pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+                            return `<polyline points="${linea}" fill="none" stroke="${colorDe(a)}" stroke-width="3" stroke-linejoin="round"/>`
+                                + meses.map((m, i) => {
+                                    const v = (datos[a] && datos[a][m]) || 0;
+                                    return `<circle cx="${pts[i][0]}" cy="${pts[i][1]}" r="4" fill="${colorDe(a)}"/>`
+                                        + `<text x="${pts[i][0]}" y="${pts[i][1] - 10}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${colorDe(a)}">${this._num(v, v >= 100 ? 0 : 1)}</text>`;
+                                }).join('');
+                        }).join('')}
+                    </svg>
+                </div>
+            </div>`;
+    },
+
+    // ---------- Tabla Dif año vs año anterior (por mes) ----------
+    _tablaDifAnios(filas) {
+        const metrica = this._metrica;
+        const etiqueta = { kilos: 'Tons', unidades: 'Un', m2: 'M²', ml: 'ml' }[metrica];
+        const nombres = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+        const meses = this._mesSel.length ? [...this._mesSel].sort((a, b) => a - b) : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        const anios = this._anios.length ? [...this._anios].sort() : [...new Set(filas.map(f => (f.mes || '').slice(0, 4)))].sort();
+        const a2 = anios[anios.length - 1] || '';
+        const a1 = anios[anios.length - 2] || String(Number(a2) - 1);
+        const vPorAnio = {};
+        for (const f of filas) {
+            const a = (f.mes || '').slice(0, 4);
+            const m = Number((f.mes || '').slice(5, 7));
+            if (a !== a1 && a !== a2) continue;
+            if (!meses.includes(m)) continue;
+            vPorAnio[a] = vPorAnio[a] || {};
+            vPorAnio[a][m] = (vPorAnio[a][m] || 0) + this._metricaVal(f);
+        }
+        let totalDif = 0;
+        const filasHtml = meses.map(m => {
+            const v1 = (vPorAnio[a1] && vPorAnio[a1][m]) || 0;
+            const v2 = (vPorAnio[a2] && vPorAnio[a2][m]) || 0;
+            const dif = v2 - v1;
+            totalDif += dif;
+            return `<tr>
+                <td class="sticky name">${nombres[m - 1]}</td>
+                <td class="dim">${this._num(v1, 1)}</td>
+                <td><b>${this._num(v2, 1)}</b></td>
+                <td class="${dif >= 0 ? 'hb-pos' : 'hb-neg'}">${dif >= 0 ? '+' : ''}${this._num(dif, 1)}</td>
+            </tr>`;
+        }).join('');
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Dif ${escText(a2)} / ${escText(a1)} · ${etiqueta}</span></div>
+                <div class="hb-table-wrap"><table class="hb-table">
+                    <thead><tr><th class="sticky">Mes</th><th>${escText(a1)}</th><th>${escText(a2)}</th><th class="tot">Diferencia</th></tr></thead>
+                    <tbody>
+                        ${filasHtml}
+                        <tr class="total-row"><td class="sticky">Total</td>
+                            <td>${this._num((vPorAnio[a1] ? Object.values(vPorAnio[a1]).reduce((s, v) => s + v, 0) : 0), 1)}</td>
+                            <td>${this._num((vPorAnio[a2] ? Object.values(vPorAnio[a2]).reduce((s, v) => s + v, 0) : 0), 1)}</td>
+                            <td class="${totalDif >= 0 ? 'hb-pos' : 'hb-neg'}">${totalDif >= 0 ? '+' : ''}${this._num(totalDif, 1)}</td></tr>
+                    </tbody>
+                </table></div>
+            </div>`;
+    },
+
+    // ---------- Tabla Grupo × Año (4 unidades) ----------
+    _tablaGrupoAnio(filas) {
+        const mapa = {};
+        for (const f of filas) {
+            const a = (f.mes || '').slice(0, 4);
+            const k = f.grupo || 'Sin grupo';
+            mapa[k] = mapa[k] || {};
+            mapa[k][a] = mapa[k][a] || { unidades: 0, kilos: 0, m2: 0, ml: 0 };
+            mapa[k][a].unidades += Number(f.unidades || 0);
+            mapa[k][a].kilos += Number(f.kilos || 0);
+            mapa[k][a].m2 += Number(f.m2 || 0);
+            mapa[k][a].ml += Number(f.ml || 0);
+        }
+        const anios = [...new Set(filas.map(f => (f.mes || '').slice(0, 4)))].sort();
+        const grupos = Object.keys(mapa).sort((a, b) => {
+            const sa = anios.reduce((s, an) => s + ((mapa[a][an] && mapa[a][an].kilos) || 0), 0);
+            const sb = anios.reduce((s, an) => s + ((mapa[b][an] && mapa[b][an].kilos) || 0), 0);
+            return sb - sa;
+        });
+        const tot = {};
+        for (const an of anios) tot[an] = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
+        const met = this._metrica;
+        const val = d => met === 'kilos' ? d.kilos / 1000 : d[met];
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Grupo × Año · las 4 unidades</span></div>
+                <div class="hb-table-wrap"><table class="hb-table">
+                    <thead><tr><th class="sticky">Grupo</th>${anios.map(a => `<th colspan="4">${a}</th>`).join('')}</tr>
+                        <tr><th class="sticky"></th>${anios.map(() => '<th>Un</th><th>M²</th><th>Tons</th><th>ml</th>').join('')}</tr></thead>
+                    <tbody>
+                        ${grupos.map(g => `<tr>
+                            <td class="sticky name"><i class="hb-dot" style="background:${this._col(g)}"></i>${escText(g)}</td>
+                            ${anios.map(a => {
+                                const d = mapa[g][a] || { unidades: 0, kilos: 0, m2: 0, ml: 0 };
+                                tot[a].unidades += d.unidades; tot[a].kilos += d.kilos; tot[a].m2 += d.m2; tot[a].ml += d.ml;
+                                return `<td class="${d.unidades ? '' : 'dim'}">${this._num(d.unidades, 0)}</td>
+                                    <td class="${d.m2 ? '' : 'dim'}">${this._num(d.m2, 0)}</td>
+                                    <td class="${d.kilos ? '' : 'dim'}"><b>${this._num(d.kilos / 1000, 1)}</b></td>
+                                    <td class="${d.ml ? '' : 'dim'}">${this._num(d.ml, 0)}</td>`;
+                            }).join('')}
+                        </tr>`).join('')}
+                        <tr class="total-row"><td class="sticky">Total</td>
+                            ${anios.map(a => `<td>${this._num(tot[a].unidades, 0)}</td><td>${this._num(tot[a].m2, 0)}</td><td>${this._num(tot[a].kilos / 1000, 1)}</td><td>${this._num(tot[a].ml, 0)}</td>`).join('')}
+                        </tr>
+                    </tbody>
+                </table></div>
+            </div>`;
+    },
+
     _col(g) {
         const k = String(g || '').trim().toLowerCase();
         if (this._coloresGrupo[k]) return this._coloresGrupo[k];
@@ -584,6 +810,12 @@ App.registerModule('historico', {
             .hb-filtros-toggle{font-size:10px;font-weight:700;color:#475569;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:4px 11px;cursor:pointer}
             .hb-filtros-toggle:hover{background:#e2e8f0}
             .hb-bar-lbl{font-size:9.5px;color:#64748b;margin-top:5px;white-space:nowrap}
+            .hb-bar-lbl.anio{font-size:13px;font-weight:800;color:#334155}
+            .hb-bars.anios .hb-bar-col{min-width:120px}
+            .hb-bars.anios .hb-bar{max-width:150px}
+            .hb-pos{color:#16a34a;font-weight:800}
+            .hb-neg{color:#dc2626;font-weight:800}
+            .hb-dot{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:7px;vertical-align:middle}
             .hb-legend{display:flex;gap:12px;flex-wrap:wrap;padding:10px 2px 2px;border-top:1px solid #f1f5f9;margin-top:8px}
             .hb-leg{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:700;color:#475569}
             .hb-leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
