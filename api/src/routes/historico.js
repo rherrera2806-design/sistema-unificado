@@ -245,4 +245,75 @@ router.get('/api/historico/reposiciones', canView, async (req, res, next) => {
     } catch (e) { next(e); }
 });
 
+// ===== KPI PEDIDOS INGRESADOS (por FIngreso de SAP) =====
+// Cada OV se cuenta por su fecha de ingreso (fecha_ingreso_sap = FIngreso de
+// SAP) con las 4 unidades + VALORIZADO con el precio SAP (pedido+item), y el
+// entregado a bodega para el % de cumplimiento.
+router.get('/api/historico/pedidos-ingresados', canView, async (req, res, next) => {
+    try {
+        const desde = validarFechas(req.query.desde);
+        const hasta = validarFechas(req.query.hasta);
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            await client.query("SET LOCAL work_mem = '128MB'");
+            const r = await client.query(`
+                WITH base AS (
+                    SELECT TO_CHAR(COALESCE(o.fecha_ingreso_sap, o.created_at), 'YYYY-MM') AS mes,
+                           COALESCE(o.fecha_ingreso_sap, o.created_at)::date AS fecha,
+                           o.pedido_sap_id AS pedido,
+                           COALESCE(pc.grupo, 'Sin grupo') AS grupo,
+                           COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
+                           COALESCE(NULLIF(TRIM(o.tipo_venta), ''), NULLIF(TRIM(ped.tipo_orden), ''), 'Normal') AS tipo,
+                           COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
+                           COALESCE(o.cantidad, 0) AS unidades,
+                           COALESCE(o.kilos, 0) AS kilos,
+                           COALESCE(o.metros_cuadrados, (o.ancho * o.alto / 1000000.0) * o.cantidad) AS m2,
+                           (2.0 * (o.ancho + o.alto) / 1000.0) * COALESCE(o.cantidad, 0) AS ml,
+                           sp.precio_unitario,
+                           COALESCE(ent.ent_un, 0) AS ent_un,
+                           COALESCE(ent.ent_kg, 0) AS ent_kg
+                    FROM produccion_ordenes o
+                    LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
+                    LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
+                    LEFT JOIN LATERAL (
+                        SELECT sp2.precio_unitario FROM sap_precios sp2
+                        WHERE sp2.pedido_sap_id = o.pedido_sap_id AND sp2.item_numero = o.item_numero
+                        LIMIT 1
+                    ) sp ON TRUE
+                    LEFT JOIN LATERAL (
+                        SELECT SUM(t.cantidad) AS ent_un,
+                               SUM((o.kilos / NULLIF(o.cantidad, 0)) * t.cantidad) AS ent_kg
+                        FROM producto_terminado_hist t WHERE t.enlace = o.enlace_access
+                    ) ent ON TRUE
+                    WHERE ($1::date IS NULL OR COALESCE(o.fecha_ingreso_sap, o.created_at)::date >= $1)
+                      AND ($2::date IS NULL OR COALESCE(o.fecha_ingreso_sap, o.created_at)::date <= $2)
+                )
+                SELECT mes, pedido, grupo, vendedor, tipo, cliente,
+                       SUM(unidades)::int AS unidades,
+                       ROUND(SUM(kilos)::numeric, 1) AS kilos,
+                       ROUND(SUM(m2)::numeric, 1) AS m2,
+                       ROUND(SUM(ml)::numeric, 1) AS ml,
+                       ROUND(SUM(precio_unitario * unidades)::numeric, 0) AS valor,
+                       SUM(ent_un)::int AS ent_un,
+                       ROUND(SUM(ent_kg)::numeric, 1) AS ent_kg
+                FROM base GROUP BY 1, 2, 3, 4, 5, 6`, [desde, hasta]);
+            const dias = await client.query(`
+                SELECT TO_CHAR(COALESCE(fecha_ingreso_sap, created_at), 'YYYY-MM') AS mes,
+                       COUNT(DISTINCT COALESCE(fecha_ingreso_sap, created_at)::date) AS dias
+                FROM produccion_ordenes
+                WHERE ($1::date IS NULL OR COALESCE(fecha_ingreso_sap, created_at)::date >= $1)
+                  AND ($2::date IS NULL OR COALESCE(fecha_ingreso_sap, created_at)::date <= $2)
+                GROUP BY 1 ORDER BY 1`, [desde, hasta]);
+            await client.query('COMMIT');
+            res.json({ filas: r.rows, dias_por_mes: dias.rows });
+        } catch (e) {
+            await client.query('ROLLBACK').catch(() => {});
+            throw e;
+        } finally {
+            client.release();
+        }
+    } catch (e) { next(e); }
+});
+
 module.exports = router;

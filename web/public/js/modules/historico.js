@@ -11,6 +11,9 @@ App.registerModule('historico', {
     _repos: null,
     _repoF: { est: [], causa: '', resp: '' },
     _repoMetrica: 'kilos',
+    _ped: null,
+    _pedF: { grupo: [], cliente: '', vendedor: '', tipo: '' },
+    _pedMetrica: 'kilos',
     _dias: 0,
     _meses: 0,
     _f: { desde: '2021-01-01', hasta: '', cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' },
@@ -48,6 +51,7 @@ App.registerModule('historico', {
                 <button class="hb-tab ${this._tab === 'kpi' ? 'active' : ''}" data-tab="kpi" onclick="App.modules.historico.tab('kpi')">📊 KPI Fabricado</button>
                 <button class="hb-tab ${this._tab === 'comparativo' ? 'active' : ''}" data-tab="comparativo" onclick="App.modules.historico.tab('comparativo')">📈 Comparativo por Año</button>
                 <button class="hb-tab ${this._tab === 'reposiciones' ? 'active' : ''}" data-tab="reposiciones" onclick="App.modules.historico.tab('reposiciones')">⚠ Reposiciones Internas</button>
+                <button class="hb-tab ${this._tab === 'pedidos' ? 'active' : ''}" data-tab="pedidos" onclick="App.modules.historico.tab('pedidos')">🧾 KPI Pedidos Ingresados</button>
             </div>
             <div class="hb-filtros" id="hbFiltros">
                 <div class="hb-filtros-head">
@@ -192,7 +196,21 @@ App.registerModule('historico', {
         this._tab = t;
         document.querySelectorAll('.hb-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
         if (t === 'reposiciones' && !this._repos) { this._cargarRepos(); return; }
+        if (t === 'pedidos' && !this._ped) { this._cargarPedidos(); return; }
         this._pintar();
+    },
+
+    async _cargarPedidos() {
+        const body = document.getElementById('hbBody');
+        if (body) body.innerHTML = '<div class="hb-loading">Cargando pedidos ingresados...</div>';
+        const q = new URLSearchParams({ desde: this._f.desde || '', hasta: this._f.hasta || '' }).toString();
+        try {
+            const r = await fetch('/api/historico/pedidos-ingresados?' + q);
+            this._ped = await r.json();
+            this._pintar();
+        } catch (e) {
+            if (body) body.innerHTML = '<div class="hb-loading" style="color:#dc2626">Error: ' + escText(e.message) + '</div>';
+        }
     },
 
     async _cargarRepos() {
@@ -264,12 +282,20 @@ App.registerModule('historico', {
         // Los filtros propios de la pestana Reposiciones se pintan DENTRO del
         // panel de filtros (antes quedaban colgando debajo como un bloque suelto)
         const extra = document.getElementById('hbExtra');
-        if (extra && !this._skipExtra) extra.innerHTML = (this._tab === 'reposiciones' && this._repos) ? this._repoExtraHtml() : '';
+        if (extra && !this._skipExtra) {
+            extra.innerHTML = (this._tab === 'reposiciones' && this._repos) ? this._repoExtraHtml()
+                : (this._tab === 'pedidos' && this._ped) ? this._pedExtraHtml() : '';
+        }
         if (!filas.length && this._tab !== 'reposiciones') { body.innerHTML = '<div class="hb-loading">Sin datos con los filtros seleccionados</div>'; return; }
         if (this._tab === 'comparativo') { body.innerHTML = this._pintarComparativo(filas); return; }
         if (this._tab === 'reposiciones') {
             if (!this._repos) { this._cargarRepos(); return; }
             body.innerHTML = this._pintarReposiciones(filas);
+            return;
+        }
+        if (this._tab === 'pedidos') {
+            if (!this._ped) { this._cargarPedidos(); return; }
+            body.innerHTML = this._pintarPedidos();
             return;
         }
 
@@ -1014,6 +1040,268 @@ App.registerModule('historico', {
                         <div class="hb-bar-lbl">${escText(usoDia ? k.slice(8) + '/' + k.slice(5, 7) : k)}</div>
                     </div>`).join('')}
                 </div></div>
+            </div>`;
+    },
+
+    // ============================================================
+    // KPI PEDIDOS INGRESADOS (por FIngreso de SAP) con valorizacion
+    // ============================================================
+    _pedFiltradas() {
+        const datos = (this._ped && this._ped.filas) || [];
+        const contiene = (v, f) => !f || String(v || '').toLowerCase().includes(String(f).toLowerCase());
+        return datos.filter(r => {
+            const anio = (r.mes || '').slice(0, 4);
+            const mes = Number((r.mes || '').slice(5, 7));
+            if (this._anios.length && !this._anios.includes(anio)) return false;
+            if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
+            if (!contiene(r.cliente, this._f.cliente)) return false;
+            if (!contiene(r.vendedor, this._f.vendedor || this._pedF.vendedor)) return false;
+            if (!contiene(r.tipo, this._pedF.tipo)) return false;
+            if (!contiene(r.familia, this._f.familia)) return false;
+            if (this._pedF.grupo.length && !this._pedF.grupo.includes(this._normTxt(r.grupo || ''))) return false;
+            return true;
+        });
+    },
+    setPedGrupo(g) {
+        const i = this._pedF.grupo.indexOf(g);
+        if (i >= 0) this._pedF.grupo.splice(i, 1); else this._pedF.grupo.push(g);
+        this._pintar();
+    },
+    setPedF(campo, v) {
+        this._pedF[campo] = v;
+        this._skipExtra = true;
+        this._pintar();
+        this._skipExtra = false;
+    },
+    _pedExtraHtml() {
+        const datos = (this._ped && this._ped.filas) || [];
+        const cuenta = {};
+        for (const r of datos) {
+            const k = this._normTxt(r.grupo || '');
+            if (!k) continue;
+            cuenta[k] = cuenta[k] || { etiqueta: r.grupo, n: 0 };
+            cuenta[k].n++;
+        }
+        const grupos = Object.entries(cuenta).sort((a, b) => b[1].n - a[1].n);
+        return `
+            <div class="hb-frow">
+                <span class="hb-flbl">Grupo</span>
+                <div class="hb-chips">${grupos.map(([k, v]) => `<button class="hb-chip ${this._pedF.grupo.includes(k) ? 'on' : ''}" onclick="App.modules.historico.setPedGrupo('${k.replace(/'/g, "\\'")}')"><i class="hb-dot" style="background:${this._col(v.etiqueta)}"></i>${escText(v.etiqueta)}</button>`).join('')}</div>
+            </div>
+            <div class="hb-frow selects">
+                <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar tipo (normal/express/reposición)..." value="${escText(this._pedF.tipo)}" oninput="App.modules.historico.setPedF('tipo', this.value)"></div>
+            </div>`;
+    },
+
+    _pintarPedidos() {
+        const filas = this._pedFiltradas();
+        if (!filas.length) return '<div class="hb-loading">Sin datos con los filtros seleccionados</div>';
+        const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0, valor: 0, ent_kg: 0 };
+        const ovs = new Set();
+        for (const f of filas) {
+            tot.unidades += Number(f.unidades || 0);
+            tot.kilos += Number(f.kilos || 0);
+            tot.m2 += Number(f.m2 || 0);
+            tot.ml += Number(f.ml || 0);
+            tot.valor += Number(f.valor || 0);
+            tot.ent_kg += Number(f.ent_kg || 0);
+            if (f.pedido) ovs.add(String(f.pedido));
+        }
+        const tons = tot.kilos / 1000;
+        const pctCumpl = tot.kilos > 0 ? (tot.ent_kg / tot.kilos) * 100 : 0;
+        // Dias con ingreso del filtro y promedio/dia
+        let dias = 0;
+        for (const d of ((this._ped && this._ped.dias_por_mes) || [])) {
+            const anio = (d.mes || '').slice(0, 4);
+            const m = Number((d.mes || '').slice(5, 7));
+            if (this._anios.length && !this._anios.includes(anio)) continue;
+            if (this._mesSel.length && !this._mesSel.includes(m)) continue;
+            dias += Number(d.dias || 0);
+        }
+        const promDia = dias > 0 ? tons / dias : 0;
+        // Venta proyectada al cierre del ultimo mes filtrado (ritmo x dias del mes)
+        const mesesFil = [...new Set(filas.map(f => f.mes))].sort();
+        const ultMes = mesesFil[mesesFil.length - 1] || '';
+        const diasDelMes = ultMes ? new Date(Number(ultMes.slice(0, 4)), Number(ultMes.slice(5, 7)), 0).getDate() : 30;
+        const proyectada = promDia * diasDelMes;
+        // Comparacion contra el mismo periodo del anio anterior
+        const anioSel = this._anios.length ? [...this._anios].sort().slice(-1)[0]
+            : (filas.map(f => (f.mes || '').slice(0, 4)).sort().slice(-1)[0] || '');
+        const tonsPrev = (this._anios.length <= 1) ? (this._ped.filas || []).filter(f => {
+            if ((f.mes || '').slice(0, 4) !== String(Number(anioSel) - 1)) return false;
+            if (this._mesSel.length && !this._mesSel.includes(Number((f.mes || '').slice(5, 7)))) return false;
+            if (!this._pedF.grupo.length || this._pedF.grupo.includes(this._normTxt(f.grupo || ''))) return true;
+            return false;
+        }).reduce((s, f) => s + Number(f.kilos || 0), 0) / 1000 : 0;
+        const varPct = tonsPrev > 0 ? ((tons - tonsPrev) / tonsPrev) * 100 : null;
+        return `
+            <div class="hb-grid" style="align-items:stretch">
+                <div class="hb-kpis" style="width:250px;flex-shrink:0">
+                    <div class="hb-card" style="text-align:center;padding:10px 14px 14px">
+                        <div class="hb-card-title" style="color:#d97706">Medidor de venta · % cumplimiento</div>
+                        <svg viewBox="0 0 200 112" style="width:100%;margin-top:8px">
+                            <path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#e2e8f0" stroke-width="22" stroke-linecap="round"/>
+                            <path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#22c55e" stroke-width="22" stroke-linecap="round" stroke-dasharray="251" stroke-dashoffset="${251 - 2.51 * Math.min(pctCumpl, 100)}"/>
+                        </svg>
+                        <div style="font-size:28px;font-weight:800;margin-top:-18px">${this._num(pctCumpl, 1)}%</div>
+                        <div style="font-size:9px;color:#94a3b8;display:flex;justify-content:space-between"><span>0%</span><span>100%</span></div>
+                        <div style="font-size:9.5px;color:#94a3b8;margin-top:6px">entregado a bodega ÷ ingresado</div>
+                    </div>
+                </div>
+                <div class="hb-main">
+                    <div class="hb-bottom" style="grid-template-columns:1fr 1fr 1fr 1fr">
+                        <div class="hb-card"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Tons. ingresadas (FIngreso SAP)</span></div>
+                            <div style="padding:12px 14px">
+                                <div style="font-size:30px;font-weight:800">${this._num(tons, 1)}</div>
+                                <div class="hb-kpi-sub" style="margin-top:6px">vs año pasado: <b>${this._num(tonsPrev, 1)}</b>${varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'up' : 'down') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''}</div>
+                            </div>
+                        </div>
+                        <div class="hb-card"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Tons. promedio / día</span></div>
+                            <div style="padding:12px 14px">
+                                <div style="font-size:30px;font-weight:800">${this._num(promDia, 1)}</div>
+                                <div class="hb-kpi-sub" style="margin-top:6px">Días con ingreso: <b>${this._num(dias, 0)}</b></div>
+                                <div class="hb-kpi-sub">Venta proyectada al cierre: <b>${this._num(proyectada, 1)}</b></div>
+                            </div>
+                        </div>
+                        <div class="hb-card"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Las 4 unidades</span></div>
+                            <div style="padding:12px 14px">
+                                <div class="hb-kpi-sub">Unidades: <b>${this._num(tot.unidades, 0)}</b></div>
+                                <div class="hb-kpi-sub">M²: <b>${this._num(tot.m2, 0)}</b></div>
+                                <div class="hb-kpi-sub">Kilos: <b>${this._num(tot.kilos, 0)}</b></div>
+                                <div class="hb-kpi-sub">ml: <b>${this._num(tot.ml, 0)}</b></div>
+                            </div>
+                        </div>
+                        <div class="hb-card"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Resumen</span></div>
+                            <div style="padding:12px 14px">
+                                <div class="hb-kpi-sub">N° de pedidos (OVs): <b>${this._num(ovs.size, 0)}</b></div>
+                                <div class="hb-kpi-sub">Valor ingresado: <b>$${this._num(tot.valor, 0)}</b></div>
+                                <div class="hb-kpi-sub">Tons. pendientes de entrega: <b>${this._num((tot.kilos - tot.ent_kg) / 1000, 1)}</b></div>
+                            </div>
+                        </div>
+                    </div>
+                    ${this._graficoPedidosMes(filas)}
+                    <div class="hb-bottom" style="grid-template-columns:1.2fr 1fr 1fr">
+                        ${this._tablaPedidos('Por vendedor', filas, r => r.vendedor || 'Sin vendedor')}
+                        ${this._tablaPedidos('Por tipo de venta', filas, r => r.tipo || 'Normal')}
+                        ${this._barrasCumplimientoGrupo(filas)}
+                    </div>
+                </div>
+            </div>`;
+    },
+
+    _graficoPedidosMes(filas) {
+        const met = this._pedMetrica;
+        const val = f => met === 'valor' ? Number(f.valor || 0)
+            : met === 'unidades' ? Number(f.unidades || 0)
+            : met === 'm2' ? Number(f.m2 || 0)
+            : met === 'ml' ? Number(f.ml || 0)
+            : Number(f.kilos || 0) / 1000;
+        const etiqueta = { kilos: 'Tons', unidades: 'Un', m2: 'M²', ml: 'ml', valor: 'Valor $' }[met];
+        const porMes = {};
+        const gruposSet = new Set();
+        for (const f of filas) {
+            const v = val(f);
+            porMes[f.mes] = porMes[f.mes] || { total: 0, porGrupo: {} };
+            porMes[f.mes].porGrupo[f.grupo] = (porMes[f.mes].porGrupo[f.grupo] || 0) + v;
+            porMes[f.mes].total += v;
+            gruposSet.add(f.grupo);
+        }
+        const meses = Object.keys(porMes).sort();
+        const max = Math.max(...meses.map(m => porMes[m].total), 1);
+        const grupos = [...gruposSet].sort((a, b) => {
+            const sa = meses.reduce((s, m) => s + (porMes[m].porGrupo[a] || 0), 0);
+            const sb = meses.reduce((s, m) => s + (porMes[m].porGrupo[b] || 0), 0);
+            return sb - sa;
+        });
+        return `
+            <div class="hb-card" style="margin-top:12px">
+                <div class="hb-card-head">
+                    <span class="hb-card-title">Ingresado por fecha y grupo · ${etiqueta}</span>
+                    <div class="hb-chips">${[['kilos', 'Tons'], ['unidades', 'Un'], ['m2', 'M²'], ['ml', 'ml'], ['valor', 'Valor $']].map(([m, l]) => `<button class="hb-chip ${met === m ? 'on' : ''}" onclick="App.modules.historico.setPedMetrica('${m}')">${l}</button>`).join('')}</div>
+                </div>
+                <div class="hb-chart">
+                    <div class="hb-bars">
+                        ${meses.map(m => {
+                            const d = porMes[m];
+                            return `<div class="hb-bar-col">
+                                <div class="hb-bar-total">${this._num(d.total, d.total >= 100 ? 0 : 1)}</div>
+                                <div class="hb-bar" style="height:${Math.max((d.total / max) * 100, 2)}%">
+                                    ${grupos.map(g => {
+                                        const v = d.porGrupo[g] || 0;
+                                        if (!v) return '';
+                                        return `<div class="hb-seg" style="flex:${v};background:${this._col(g)}" title="${escText(g)}: ${this._num(v, 1)} ${etiqueta}"><span class="hb-seg-val" style="color:${this._textoSeg(this._col(g))}">${this._num(v, v >= 100 ? 0 : 1)}</span></div>`;
+                                    }).join('')}
+                                </div>
+                                <div class="hb-bar-lbl">${m.slice(5)}/${m.slice(2, 4)}</div>
+                            </div>`;
+                        }).join('')}
+                    </div>
+                    <div class="hb-legend">${grupos.map(g => `<span class="hb-leg"><i style="background:${this._col(g)}"></i>${escText(g)}</span>`).join('')}</div>
+                </div>
+            </div>`;
+    },
+    setPedMetrica(m) { this._pedMetrica = m; this._pintar(); },
+
+    _tablaPedidos(titulo, filas, campoFn) {
+        const mapa = {};
+        const variantes = {};
+        for (const f of filas) {
+            const crudo = String(campoFn(f) || 'Sin dato').trim() || 'Sin dato';
+            const k = this._normTxt(crudo);
+            if (!mapa[k]) { mapa[k] = { ovs: new Set(), kilos: 0, valor: 0 }; variantes[k] = {}; }
+            variantes[k][crudo] = (variantes[k][crudo] || 0) + 1;
+            if (f.pedido) mapa[k].ovs.add(String(f.pedido));
+            mapa[k].kilos += Number(f.kilos || 0);
+            mapa[k].valor += Number(f.valor || 0);
+        }
+        const filasT = Object.keys(mapa).map(k => ({
+            etiqueta: Object.entries(variantes[k]).sort((a, b) => b[1] - a[1])[0][0],
+            ovs: mapa[k].ovs.size, tons: mapa[k].kilos / 1000, valor: mapa[k].valor
+        })).sort((a, b) => b.tons - a.tons);
+        const maxT = Math.max(...filasT.map(f => f.tons), 1);
+        const tot = { ovs: 0, tons: 0, valor: 0 };
+        filasT.forEach(f => { tot.ovs += f.ovs; tot.tons += f.tons; tot.valor += f.valor; });
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">${titulo}</span><span class="hb-sub2">OVs · tons · valor</span></div>
+                <div class="hb-table-wrap"><table class="hb-table">
+                    <thead><tr><th class="sticky">Nombre</th><th>OVs</th><th>Tons</th><th class="tot">Valor $</th></tr></thead>
+                    <tbody>
+                        ${filasT.slice(0, 12).map(f => `<tr>
+                            <td class="sticky name" title="${escText(f.etiqueta)}">${escText(f.etiqueta)}</td>
+                            <td>${this._num(f.ovs, 0)}</td>
+                            <td><b>${this._num(f.tons, 1)}</b></td>
+                            <td class="tot ${f.valor ? '' : 'dim'}">${f.valor ? this._num(f.valor, 0) : 's/precio'}</td>
+                        </tr>`).join('')}
+                        <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.ovs, 0)}</td><td>${this._num(tot.tons, 1)}</td><td>${this._num(tot.valor, 0)}</td></tr>
+                    </tbody>
+                </table></div>
+            </div>`;
+    },
+
+    _barrasCumplimientoGrupo(filas) {
+        const mapa = {};
+        for (const f of filas) {
+            const k = f.grupo || 'Sin grupo';
+            if (!mapa[k]) mapa[k] = { kg: 0, ent: 0 };
+            mapa[k].kg += Number(f.kilos || 0);
+            mapa[k].ent += Number(f.ent_kg || 0);
+        }
+        const grupos = Object.entries(mapa).sort((a, b) => b[1].kg - a[1].kg);
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Ingresado vs entregado por grupo</span><span class="hb-sub2">% cumplimiento</span></div>
+                <div class="hb-hbars">
+                    ${grupos.map(([g, v]) => {
+                        const pct = v.kg > 0 ? (v.ent / v.kg) * 100 : 0;
+                        return `<div class="hb-hbar-row">
+                            <div class="hb-hbar-lbl"><i class="hb-dot" style="background:${this._col(g)}"></i>${escText(g)}</div>
+                            <div class="hb-hbar-track" style="display:flex"><div style="width:${Math.min(pct, 100)}%;background:#22c55e;height:100%"></div><div style="width:${Math.max(100 - pct, 0)}%;background:#8b5cf6;height:100%"></div></div>
+                            <div class="hb-hbar-val">${this._num(pct, 1)}%</div>
+                        </div>`;
+                    }).join('')}
+                    <div class="hb-legend"><span class="hb-leg"><i style="background:#22c55e"></i>Entregado a bodega</span><span class="hb-leg"><i style="background:#8b5cf6"></i>Pendiente de entrega</span></div>
+                </div>
             </div>`;
     },
 
