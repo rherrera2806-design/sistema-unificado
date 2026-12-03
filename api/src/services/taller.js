@@ -469,8 +469,9 @@ async function registrarMerma({ paso_id, causa, cantidad, observacion, userEmail
         const costoMP = p.costo_materia_prima || 0;
 
         const mermaResult = await txQuery(
-            `INSERT INTO mermas (orden_produccion_id, paso_id, estacion_id, causa, cantidad, observacion, m2_mermados, costo_materia_prima, creado_por)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+            `INSERT INTO mermas (orden_produccion_id, paso_id, estacion_id, causa, cantidad, observacion, m2_mermados, costo_materia_prima, creado_por, responsable_nombre, area_texto)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,
+                     (SELECT nombre_estacion FROM estaciones_maestras WHERE id = $3)) RETURNING id`,
             [p.orden_produccion_id, paso_id, p.estacion_id, causa, cantidadMermada, observacion || '', proporcion.m2, costoMP, userEmail]
         );
         const mermaId = mermaResult.rows[0].id;
