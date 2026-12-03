@@ -137,9 +137,10 @@ App.registerModule('historico', {
         const cont = document.getElementById('hbl_' + campo);
         if (!el || !cont) return;
         const texto = el.value.trim().toLowerCase();
-        // Si borro el texto, se limpia el filtro
-        if (!texto) {
-            if (this._f[campo]) { this._f[campo] = ''; this._pintar(); }
+        // El texto escrito filtra EN VIVO por contiene (sin esperar a elegir)
+        if ((this._f[campo] || '') !== el.value.trim()) {
+            this._f[campo] = el.value.trim();
+            this._pintar();
         }
         const lista = (this._listas[campo] || []).filter(v => v.toLowerCase().includes(texto)).slice(0, 60);
         cont.innerHTML = (lista.length
@@ -190,13 +191,24 @@ App.registerModule('historico', {
     },
     setMetrica(m) { this._metrica = m; this._pintar(); },
 
-    // ---------- Datos filtrados (chips año/mes en JS) ----------
+    // ---------- Datos filtrados (chips año/mes + texto de los buscadores) ----------
+    // Los buscadores filtran por CONTIENEN en vivo: escribir 'panora' muestra
+    // PANORAMA ACRISTALAMIENTOS, PANORAMA SA, etc. sin recargar nada.
     _filtradas() {
+        const contiene = (valor, filtro) => {
+            if (!filtro) return true;
+            return String(valor || '').toLowerCase().includes(String(filtro).toLowerCase());
+        };
         return this._filas.filter(f => {
             const anio = (f.mes || '').slice(0, 4);
             const mes = Number((f.mes || '').slice(5, 7));
             if (this._anios.length && !this._anios.includes(anio)) return false;
             if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
+            if (!contiene(f.cliente, this._f.cliente)) return false;
+            if (!contiene(f.familia, this._f.familia)) return false;
+            if (!contiene(f.grupo, this._f.grupo)) return false;
+            if (!contiene(f.vendedor, this._f.vendedor)) return false;
+            if (!contiene(f.entrega, this._f.entrega)) return false;
             return true;
         });
     },
