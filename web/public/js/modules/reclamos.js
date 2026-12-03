@@ -345,19 +345,19 @@ const Reclamos = {
         const el = document.getElementById('rc-stats');
         if (!el) return;
         el.innerHTML = `
-            <div class="rc-stat-card">
+            <div class="rc-stat-card" style="cursor:pointer" onclick="App.modules.reclamos.filtrar('TODOS')" title="Ver todos los reclamos">
                 <div class="rc-stat-icon" style="background:linear-gradient(135deg,#eff6ff,#dbeafe)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
                 <div><div class="rc-stat-value" style="color:#3b82f6">${this._num(s.total)}</div><div class="rc-stat-label">Total</div></div>
             </div>
-            <div class="rc-stat-card">
+            <div class="rc-stat-card" style="cursor:pointer" onclick="App.modules.reclamos.filtrar('PENDIENTE')" title="Ver solo los pendientes">
                 <div class="rc-stat-icon" style="background:linear-gradient(135deg,#fffbeb,#fef3c7)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
                 <div><div class="rc-stat-value" style="color:#f59e0b">${this._num(s.pendientes)}</div><div class="rc-stat-label">Pendientes</div></div>
             </div>
-            <div class="rc-stat-card">
+            <div class="rc-stat-card" style="cursor:pointer" onclick="App.modules.reclamos.filtrar('EN REVISION')" title="Ver los que están en revisión">
                 <div class="rc-stat-icon" style="background:linear-gradient(135deg,#eff6ff,#dbeafe)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>
                 <div><div class="rc-stat-value" style="color:#3b82f6">${this._num(s.en_revision)}</div><div class="rc-stat-label">En Revisión</div></div>
             </div>
-            <div class="rc-stat-card">
+            <div class="rc-stat-card" style="cursor:pointer" onclick="App.modules.reclamos.filtrar('FINALIZADO')" title="Ver los finalizados">
                 <div class="rc-stat-icon" style="background:linear-gradient(135deg,#f0fdf4,#dcfce7)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg></div>
                 <div><div class="rc-stat-value" style="color:#22c55e">${this._num(s.finalizados)}</div><div class="rc-stat-label">Finalizados</div></div>
             </div>
