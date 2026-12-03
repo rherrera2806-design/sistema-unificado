@@ -143,6 +143,11 @@ function normCausa(v) {
         await client.query('DELETE FROM fabricacion_historica WHERE es_historico = TRUE');
         await client.query('DELETE FROM producto_terminado_hist WHERE es_historico = TRUE');
         await client.query(`DELETE FROM mermas WHERE creado_por = 'MIGRACION_ACCESS'`);
+        // Columnas de reposiciones: causa, subcausa, area y responsables (del Access)
+        await client.query('ALTER TABLE mermas ADD COLUMN IF NOT EXISTS subcausa VARCHAR(150)');
+        await client.query('ALTER TABLE mermas ADD COLUMN IF NOT EXISTS area_texto VARCHAR(150)');
+        await client.query('ALTER TABLE mermas ADD COLUMN IF NOT EXISTS responsable_area VARCHAR(100)');
+        await client.query('ALTER TABLE mermas ADD COLUMN IF NOT EXISTS responsable_nombre VARCHAR(255)');
 
         // ============ 02 FABRICACIÓN -> fabricacion_historica ============
         console.log('Procesando fabricación...');
@@ -228,6 +233,10 @@ function normCausa(v) {
                 ordenId: orden.id,
                 estacion: mapEstacion(d.Area),
                 causa: normCausa(d.Causa),
+                subcausa: txt(d.SubCausa) || null,
+                areaTexto: txt(d.Area) || null,
+                respArea: txt(d.Responsable) || null,
+                respNombre: txt(d['NombreResponsable']) || null,
                 cantidad,
                 obs,
                 m2: Math.round(m2Unidad * cantidad * 10000) / 10000,
@@ -238,9 +247,9 @@ function normCausa(v) {
             });
         }
         const insMer = await insertarLotes(client,
-            `INSERT INTO mermas (orden_produccion_id, estacion_id, causa, cantidad, observacion, m2_mermados, creado_por, created_at) VALUES `,
+            `INSERT INTO mermas (orden_produccion_id, estacion_id, causa, subcausa, area_texto, responsable_area, responsable_nombre, cantidad, observacion, m2_mermados, creado_por, created_at) VALUES `,
             mermaRows, 400,
-            m => [m.ordenId, m.estacion, m.causa, m.cantidad, m.obs || '', m.m2, m.creadoPor, m.fecha]);
+            m => [m.ordenId, m.estacion, m.causa, m.subcausa, m.areaTexto, m.respArea, m.respNombre, m.cantidad, m.obs || '', m.m2, m.creadoPor, m.fecha]);
         console.log(`Mermas insertadas: ${insMer} (sin orden asociada, saltadas: ${sinOrden})`);
 
         // --- Verificación ---

@@ -157,4 +157,88 @@ router.get('/api/historico/filtros', canView, async (req, res, next) => {
     } catch (e) { next(e); }
 });
 
+// ===== Reposiciones internas (mermas) con VALORIZACION =====
+// Cada merma se valoriza con el precio de venta SAP (sap_precios, cargado con
+// el boton 'Precios SAP' de Produccion) cruzando pedido + item: valor =
+// precio_unitario * cantidad_mermada. Donde no hay precio, valor NULL (no
+// contamina los totales).
+router.get('/api/historico/reposiciones', canView, async (req, res, next) => {
+    try {
+        const desde = validarFechas(req.query.desde);
+        const hasta = validarFechas(req.query.hasta);
+        const filtros = [];
+        const params = [desde, hasta];
+        const addLike = (campo, valor) => {
+            if (valor && String(valor).trim()) {
+                params.push('%' + String(valor).trim() + '%');
+                filtros.push(`CAST(${campo} AS TEXT) ILIKE $${params.length}`);
+            }
+        };
+        addLike('cliente', req.query.cliente);
+        addLike('causa', req.query.causa);
+        addLike('subcausa', req.query.subcausa);
+        addLike('estacion', req.query.estacion);
+        addLike('responsable_area', req.query.responsable);
+        const where = filtros.length ? ' WHERE ' + filtros.join(' AND ') : '';
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            await client.query("SET LOCAL work_mem = '128MB'");
+            // Detalle completo de mermas (el frontend agrega y filtra en vivo)
+            const det = await client.query(`
+                WITH mbase AS (
+                    SELECT m.id, m.created_at::date AS fecha, m.causa, COALESCE(m.subcausa, '') AS subcausa,
+                           COALESCE(m.area_texto, '') AS area_texto,
+                           COALESCE(m.responsable_area, '') AS responsable_area,
+                           COALESCE(m.responsable_nombre, '') AS responsable_nombre,
+                           m.cantidad, m.m2_mermados, COALESCE(m.observacion, '') AS observacion,
+                           ROUND((o.kilos / NULLIF(o.cantidad, 0)) * m.cantidad, 1) AS kilos_merma,
+                           o.pedido_sap_id, o.item_numero, o.codigo_producto, o.descripcion,
+                           COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
+                           COALESCE(e.nombre_estacion, m.area_texto, '') AS estacion,
+                           COALESCE(pc.grupo, 'Sin grupo') AS grupo,
+                           sp.precio_unitario,
+                           CASE WHEN sp.precio_unitario IS NOT NULL
+                                THEN ROUND(sp.precio_unitario * m.cantidad, 0) END AS valor
+                    FROM mermas m
+                    JOIN produccion_ordenes o ON o.id = m.orden_produccion_id
+                    LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
+                    LEFT JOIN estaciones_maestras e ON e.id = m.estacion_id
+                    LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
+                    LEFT JOIN LATERAL (
+                        SELECT sp2.precio_unitario FROM sap_precios sp2
+                        WHERE sp2.pedido_sap_id = o.pedido_sap_id AND sp2.item_numero = o.item_numero
+                        LIMIT 1
+                    ) sp ON TRUE
+                    WHERE ($1::date IS NULL OR m.created_at::date >= $1) AND ($2::date IS NULL OR m.created_at::date <= $2)
+                )
+                SELECT id, TO_CHAR(fecha, 'YYYY-MM-DD') AS fecha, pedido_sap_id, item_numero,
+                       codigo_producto, descripcion, cliente, causa, subcausa, area_texto, estacion,
+                       grupo, responsable_area, responsable_nombre,
+                       cantidad, m2_mermados, precio_unitario, valor,
+                       (pedido_sap_id || '''' || item_numero) AS enlace
+                FROM mbase${where}
+                ORDER BY fecha DESC, id DESC`, params);
+            // Kg FABRICADOS del periodo (partes de entrega a bodega, misma base
+            // del KPI Fabricado) para el % de merma sobre lo producido
+            const fab = await client.query(`
+                SELECT ROUND(SUM((o.kilos / NULLIF(o.cantidad, 0)) * t.cantidad)::numeric, 0) AS kilos
+                FROM producto_terminado_hist t
+                JOIN produccion_ordenes o ON o.enlace_access = t.enlace AND o.es_historico = TRUE
+                LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
+                LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
+                WHERE ($1::date IS NULL OR t.fecha >= $1) AND ($2::date IS NULL OR t.fecha <= $2)
+                  AND ($3::text IS NULL OR LOWER(TRIM(COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, ''))) LIKE LOWER($3))`,
+                [desde, hasta, req.query.cliente && String(req.query.cliente).trim() ? '%' + String(req.query.cliente).trim() + '%' : null]);
+            await client.query('COMMIT');
+            res.json({ detalle: det.rows, kg_fabricados: Number(fab.rows[0].kilos || 0) });
+        } catch (e) {
+            await client.query('ROLLBACK').catch(() => {});
+            throw e;
+        } finally {
+            client.release();
+        }
+    } catch (e) { next(e); }
+});
+
 module.exports = router;

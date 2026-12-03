@@ -8,6 +8,8 @@
 App.registerModule('historico', {
     _tab: 'kpi',
     _filas: [],
+    _repos: null,
+    _repoF: { est: [], causa: '', resp: '' },
     _dias: 0,
     _meses: 0,
     _f: { desde: '2021-01-01', hasta: '', cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' },
@@ -44,6 +46,7 @@ App.registerModule('historico', {
             <div class="hb-tabs">
                 <button class="hb-tab ${this._tab === 'kpi' ? 'active' : ''}" data-tab="kpi" onclick="App.modules.historico.tab('kpi')">📊 KPI Fabricado</button>
                 <button class="hb-tab ${this._tab === 'comparativo' ? 'active' : ''}" data-tab="comparativo" onclick="App.modules.historico.tab('comparativo')">📈 Comparativo por Año</button>
+                <button class="hb-tab ${this._tab === 'reposiciones' ? 'active' : ''}" data-tab="reposiciones" onclick="App.modules.historico.tab('reposiciones')">⚠ Reposiciones Internas</button>
             </div>
             <div class="hb-filtros" id="hbFiltros">
                 <div class="hb-filtros-head">
@@ -186,7 +189,21 @@ App.registerModule('historico', {
     tab(t) {
         this._tab = t;
         document.querySelectorAll('.hb-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+        if (t === 'reposiciones' && !this._repos) { this._cargarRepos(); return; }
         this._pintar();
+    },
+
+    async _cargarRepos() {
+        const body = document.getElementById('hbBody');
+        if (body) body.innerHTML = '<div class="hb-loading">Cargando reposiciones internas...</div>';
+        const q = new URLSearchParams({ desde: this._f.desde || '', hasta: this._f.hasta || '' }).toString();
+        try {
+            const r = await fetch('/api/historico/reposiciones?' + q);
+            this._repos = await r.json();
+            this._pintar();
+        } catch (e) {
+            if (body) body.innerHTML = '<div class="hb-loading" style="color:#dc2626">Error: ' + escText(e.message) + '</div>';
+        }
     },
     toggleFiltros() {
         const cont = document.getElementById('hbFiltros');
@@ -244,6 +261,11 @@ App.registerModule('historico', {
         const filas = this._filtradas();
         if (!filas.length) { body.innerHTML = '<div class="hb-loading">Sin datos con los filtros seleccionados</div>'; return; }
         if (this._tab === 'comparativo') { body.innerHTML = this._pintarComparativo(filas); return; }
+        if (this._tab === 'reposiciones') {
+            if (!this._repos) { this._cargarRepos(); return; }
+            body.innerHTML = this._pintarReposiciones(filas);
+            return;
+        }
 
         const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
         for (const f of filas) {
@@ -739,6 +761,195 @@ App.registerModule('historico', {
                         </tr>
                     </tbody>
                 </table></div>
+            </div>`;
+    },
+
+    // ============================================================
+    // REPOSICIONES INTERNAS (mermas) con VALORIZACION en pesos
+    // (precio de venta SAP por pedido+item x cantidad mermada)
+    // ============================================================
+    _repoFiltradas() {
+        const datos = (this._repos && this._repos.detalle) || [];
+        const contiene = (v, f) => !f || String(v || '').toLowerCase().includes(String(f).toLowerCase());
+        return datos.filter(r => {
+            const anio = (r.fecha || '').slice(0, 4);
+            const mes = Number((r.fecha || '').slice(5, 7));
+            if (this._anios.length && !this._anios.includes(anio)) return false;
+            if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
+            if (!contiene(r.cliente, this._f.cliente)) return false;
+            if (!contiene(r.causa, this._repoF.causa)) return false;
+            if (!contiene(r.responsable_area, this._repoF.resp) && !contiene(r.responsable_nombre, this._repoF.resp)) return false;
+            if (this._repoF.est.length && !this._repoF.est.includes(r.estacion)) return false;
+            return true;
+        });
+    },
+    setRepoEst(e) {
+        const i = this._repoF.est.indexOf(e);
+        if (i >= 0) this._repoF.est.splice(i, 1); else this._repoF.est.push(e);
+        this._pintar();
+    },
+    setRepoF(campo, v) { this._repoF[campo] = v; this._pintar(); },
+
+    _pintarReposiciones(filasKpi) {
+        const det = this._repoFiltradas();
+        // Kg fabricados del mismo filtro (partes de entrega = misma base KPI)
+        const kgFab = filasKpi.reduce((s, f) => s + Number(f.kilos || 0), 0);
+        const kgMerReal = det.reduce((s, r) => s + Number(r.kilos_merma || 0), 0);
+        const valorizado = det.filter(r => r.valor != null);
+        const valorTotal = valorizado.reduce((s, r) => s + Number(r.valor || 0), 0);
+        const pctMerma = kgFab > 0 && kgMerReal > 0 ? (kgMerReal / kgFab) * 100 : null;
+        const estaciones = [...new Set(det.map(r => r.estacion).filter(Boolean))].sort();
+        return `
+            <div class="hb-filtros" style="margin-bottom:12px">
+                <div class="hb-frow">
+                    <span class="hb-flbl">Estación</span>
+                    <div class="hb-chips">${estaciones.map(e => `<button class="hb-chip ${this._repoF.est.includes(e) ? 'on' : ''}" onclick="App.modules.historico.setRepoEst('${String(e).replace(/'/g, "\\'")}')">${escText(e)}</button>`).join('')}</div>
+                </div>
+                <div class="hb-frow selects">
+                    <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar causa..." value="${escText(this._repoF.causa)}" oninput="App.modules.historico.setRepoF('causa', this.value)"></div>
+                    <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar responsable..." value="${escText(this._repoF.resp)}" oninput="App.modules.historico.setRepoF('resp', this.value)"></div>
+                </div>
+            </div>
+            <div class="hb-kpis" style="width:100%;flex-direction:row;flex-wrap:wrap;margin-bottom:12px">
+                ${this._kpi('🏭', 'Kg fabricados', this._num(kgFab, 0))}
+                ${this._kpi('⚠', 'Kg mermados', this._num(kgMerReal, 0))}
+                <div class="hb-kpi" style="flex:1.2"><div class="hb-kpi-icon">📉</div><div>
+                    <div class="hb-kpi-lbl">% de Merma sobre fabricado</div>
+                    <div class="hb-kpi-val" style="font-size:28px;color:#d97706">${pctMerma != null ? this._num(pctMerma, 2) + '%' : '-'}</div>
+                </div></div>
+                ${this._kpi('💰', 'Valor mermado ($)', this._num(valorTotal, 0))}
+            </div>
+            <div class="hb-grid" style="align-items:flex-start">
+                <div class="hb-kpis" style="width:330px;flex-shrink:0">
+                    ${this._donutRepo('Causa de la merma', det, 'causa')}
+                    ${this._tablaRepo('Responsable', det, r => r.responsable_area || 'Sin responsable', 'cantidad', 'kilos')}
+                    ${this._donutRepo('SubCausa', det, 'subcausa')}
+                </div>
+                <div class="hb-main">
+                    ${this._tablaDetalleRepo(det)}
+                    ${this._barrasRepoDia(det)}
+                    ${this._tablaRepo('Área / estación de la merma', det, r => r.estacion || 'Sin estación', 'cantidad', 'kilos', true)}
+                </div>
+            </div>
+            <div class="hb-card" style="margin-top:12px">
+                <div class="hb-card-head"><span class="hb-card-title">Valorización de la reposición</span><span class="hb-sub2">precio SAP (pedido+item) × cantidad mermada · ${this._num(valorizado.length)} de ${this._num(det.length)} mermas con precio cargado</span></div>
+            </div>`;
+    },
+
+    _donutRepo(titulo, det, campo) {
+        const mapa = {};
+        let total = 0;
+        for (const r of det) {
+            const k = r[campo] || 'Sin dato';
+            const v = Number(r.kilos_merma || 0) || Number(r.cantidad || 0);
+            mapa[k] = (mapa[k] || 0) + v;
+            total += v;
+        }
+        const lista = Object.entries(mapa).sort((a, b) => b[1] - a[1]).slice(0, 7);
+        const paleta = ['#22c55e', '#67e8f9', '#1e3a8a', '#1e293b', '#f97316', '#fde047', '#94a3b8', '#8b5cf6'];
+        let acum = 0;
+        const stops = lista.map(([, v], i) => {
+            const ini = acum;
+            acum += total ? (v / total) * 100 : 0;
+            return `${paleta[i % paleta.length]} ${ini}% ${acum}%`;
+        }).join(', ');
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">${titulo}</span><span class="hb-sub2">por unidades</span></div>
+                <div class="hb-pie-wrap">
+                    <div class="hb-pie" style="background:conic-gradient(${stops})"><div class="hb-pie-hole"></div></div>
+                    <div class="hb-pie-list">
+                        ${lista.map(([k, v], i) => `
+                            <div class="hb-pie-item"><i style="background:${paleta[i % paleta.length]}"></i>
+                                <span class="k" title="${escText(k)}">${escText(k)}</span>
+                                <span class="v">${this._num(total ? (v / total) * 100 : 0, 1)}%</span>
+                            </div>`).join('')}
+                    </div>
+                </div>
+            </div>`;
+    },
+
+    _tablaRepo(titulo, det, campoFn, colCant, colKg, conColores) {
+        const mapa = {};
+        for (const r of det) {
+            const k = campoFn(r) || 'Sin dato';
+            if (!mapa[k]) mapa[k] = { cantidad: 0, kilos: 0 };
+            mapa[k].cantidad += Number(r.cantidad || 0);
+            mapa[k].kilos += (Number(r.kilos_merma) || 0);
+        }
+        const filas = Object.entries(mapa).sort((a, b) => b[1].kilos - a[1].kilos);
+        const tot = { cantidad: 0, kilos: 0 };
+        filas.forEach(([, v]) => { tot.cantidad += v.cantidad; tot.kilos += v.kilos; });
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">${titulo}</span><span class="hb-sub2">cant. · kilos</span></div>
+                <div class="hb-table-wrap"><table class="hb-table">
+                    <thead><tr><th class="sticky">${titulo.split(' ')[0]}</th><th>Cantidad</th><th>Kilos</th></tr></thead>
+                    <tbody>
+                        ${filas.map(([k, v]) => `<tr>
+                            <td class="sticky name">${conColores ? `<i class="hb-dot" style="background:${this._col(k)}"></i>` : ''}${escText(k)}</td>
+                            <td>${this._num(v.cantidad, 0)}</td>
+                            <td><b>${this._num(v.kilos, 0)}</b></td>
+                        </tr>`).join('')}
+                        <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.cantidad, 0)}</td><td>${this._num(tot.kilos, 0)}</td></tr>
+                    </tbody>
+                </table></div>
+            </div>`;
+    },
+
+    _tablaDetalleRepo(det) {
+        const valorTotal = det.reduce((s, r) => s + (r.valor != null ? Number(r.valor) : 0), 0);
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Detalle de reposiciones</span><span class="hb-sub2">${this._num(det.length)} registros · valorizado ${this._num(valorTotal, 0)}</span></div>
+                <div class="hb-table-wrap" style="max-height:340px;overflow-y:auto"><table class="hb-table">
+                    <thead><tr><th class="sticky">Fecha</th><th>Enlace</th><th>Producto</th><th>Cliente</th><th>Causa</th><th>SubCausa</th><th>Estación</th><th>Cant.</th><th>Valor $</th></tr></thead>
+                    <tbody>
+                        ${det.slice(0, 400).map(r => `<tr>
+                            <td class="sticky">${escText((r.fecha || '').split('-').reverse().join('-'))}</td>
+                            <td>${escText(r.enlace || '')}</td>
+                            <td style="text-align:left;font-weight:400" title="${escText(r.descripcion || '')}">${escText((r.descripcion || '').slice(0, 42))}</td>
+                            <td style="text-align:left;font-weight:400" title="${escText(r.cliente || '')}">${escText((r.cliente || '').slice(0, 28))}</td>
+                            <td style="text-align:left">${escText(r.causa || '')}</td>
+                            <td style="text-align:left">${escText(r.subcausa || '')}</td>
+                            <td style="text-align:left">${escText(r.estacion || '')}</td>
+                            <td>${this._num(r.cantidad, 0)}</td>
+                            <td class="${r.valor != null ? '' : 'dim'}">${r.valor != null ? this._num(r.valor, 0) : 's/precio'}</td>
+                        </tr>`).join('')}
+                    </tbody>
+                    <tfoot><tr class="total-row"><td class="sticky">Total</td><td></td><td></td><td></td><td></td><td></td><td></td>
+                        <td>${this._num(det.reduce((s, r) => s + Number(r.cantidad || 0), 0), 0)}</td>
+                        <td>${this._num(valorTotal, 0)}</td></tr></tfoot>
+                </table></div>
+            </div>`;
+    },
+
+    _barrasRepoDia(det) {
+        // Por DIA si el rango es corto, por MES si supera 90 dias con datos
+        const porDia = {};
+        for (const r of det) {
+            const k = r.fecha || '';
+            porDia[k] = (porDia[k] || 0) + (Number(r.kilos_merma) || Number(r.cantidad) || 0);
+        }
+        const dias = Object.keys(porDia).sort();
+        const usoDia = dias.length <= 90;
+        const mapa = {};
+        for (const r of det) {
+            const k = usoDia ? (r.fecha || '') : (r.fecha || '').slice(0, 7);
+            mapa[k] = (mapa[k] || 0) + (Number(r.kilos_merma) || Number(r.cantidad) || 0);
+        }
+        const claves = Object.keys(mapa).sort();
+        const max = Math.max(...claves.map(k => mapa[k]), 1);
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Merma ${usoDia ? 'por día' : 'por mes'}</span><span class="hb-sub2">${usoDia ? 'se agrupa por mes si hay más de 90 días' : ''}</span></div>
+                <div class="hb-bars-wrap" style="padding:14px 16px"><div class="hb-bars" style="height:220px">
+                    ${claves.map(k => `<div class="hb-bar-col">
+                        <div class="hb-bar-total">${this._num(mapa[k], 0)}</div>
+                        <div class="hb-bar" style="height:${Math.max((mapa[k] / max) * 100, 2)}%;background:#22c55e"></div>
+                        <div class="hb-bar-lbl">${escText(usoDia ? k.slice(8) + '/' + k.slice(5, 7) : k)}</div>
+                    </div>`).join('')}
+                </div></div>
             </div>`;
     },
 
