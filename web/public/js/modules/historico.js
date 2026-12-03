@@ -1504,43 +1504,41 @@ App.registerModule('historico', {
     },
 
     _tablaRec(titulo, det, campoFn) {
-        const met = this._recMetrica;
-        const etiqueta = { cantidad: 'N°', costo: 'Costo $', unidades: 'Un', m2: 'M²', kilos: 'Kilos', ml: 'ml' }[met];
+        // Columnas FIJAS segun el Power BI original: N° · Un · Kilos · Costo $
         const mapa = {};
         const variantes = {};
         for (const r of det) {
             const crudo = String(campoFn(r) || 'Sin dato').trim() || 'Sin dato';
             const k = this._normTxt(crudo);
-            if (!mapa[k]) { mapa[k] = { n: 0, costo: 0, un: 0, m2: 0, kg: 0, ml: 0 }; variantes[k] = {}; }
+            if (!mapa[k]) { mapa[k] = { n: 0, costo: 0, un: 0, kg: 0 }; variantes[k] = {}; }
             variantes[k][crudo] = (variantes[k][crudo] || 0) + 1;
             const u = this._recUnidades(r);
             mapa[k].n++;
             mapa[k].costo += Number(r.costo_total || 0);
-            mapa[k].un += u.un; mapa[k].m2 += u.m2; mapa[k].kg += u.kg; mapa[k].ml += u.ml;
+            mapa[k].un += u.un; mapa[k].kg += u.kg;
         }
-        const val = d => met === 'costo' ? d.costo : met === 'unidades' ? d.un : met === 'm2' ? d.m2 : met === 'kilos' ? d.kg : met === 'ml' ? d.ml : d.n;
         const filas = Object.keys(mapa).map(k => ({
             etiqueta: this._tCase(Object.entries(variantes[k]).sort((a, b) => b[1] - a[1])[0][0]),
-            n: mapa[k].n, v: val(mapa[k]), costo: mapa[k].costo
-        })).sort((a, b) => b.v - a.v);
-        const tot = { n: 0, v: 0, costo: 0 };
-        filas.forEach(f => { tot.n += f.n; tot.v += f.v; tot.costo += f.costo; });
+            n: mapa[k].n, un: mapa[k].un, kg: mapa[k].kg, costo: mapa[k].costo
+        })).sort((a, b) => b.costo - a.costo);
+        const tot = { n: 0, un: 0, kg: 0, costo: 0 };
+        filas.forEach(f => { tot.n += f.n; tot.un += f.un; tot.kg += f.kg; tot.costo += f.costo; });
         return `
             <div class="hb-card">
                 <div class="hb-card-head">
                     <span class="hb-card-title">${titulo}</span>
-                    <div class="hb-chips">${[['unidades', 'Un'], ['m2', 'M²'], ['kilos', 'Kilos'], ['ml', 'ml']].map(([m, l]) => `<button class="hb-chip ${met === m ? 'on' : ''}" onclick="App.modules.historico.setRecMetrica('${m}')">${l}</button>`).join('')}</div>
                 </div>
                 <div class="hb-table-wrap"><table class="hb-table">
-                    <thead><tr><th class="sticky">Nombre</th><th>N°</th><th>${etiqueta === 'N°' ? '—' : etiqueta}</th><th class="tot">Costo $</th></tr></thead>
+                    <thead><tr><th class="sticky">Nombre</th><th>N°</th><th>Un</th><th>Kilos</th><th class="tot">Costo $</th></tr></thead>
                     <tbody>
                         ${filas.slice(0, 10).map(f => `<tr>
                             <td class="sticky name" title="${escText(f.etiqueta)}">${escText(f.etiqueta)}</td>
                             <td class="dim">${this._num(f.n, 0)}</td>
-                            <td><b>${this._num(f.v, 0)}</b></td>
+                            <td>${this._num(f.un, 0)}</td>
+                            <td><b>${this._num(f.kg, 0)}</b></td>
                             <td class="tot">${this._num(f.costo, 0)}</td>
                         </tr>`).join('')}
-                        <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.n, 0)}</td><td>${this._num(tot.v, 0)}</td><td>${this._num(tot.costo, 0)}</td></tr>
+                        <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.n, 0)}</td><td>${this._num(tot.un, 0)}</td><td>${this._num(tot.kg, 0)}</td><td>${this._num(tot.costo, 0)}</td></tr>
                     </tbody>
                 </table></div>
             </div>`;
