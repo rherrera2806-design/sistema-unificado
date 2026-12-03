@@ -508,12 +508,14 @@ App.registerModule('prod_config', {
     // FAMILIAS DE PRODUCTO
     // ═══════════════════════════════════════════
     async loadFamilias(token) {
-        const [famRes, estRes] = await Promise.all([
+        const [famRes, estRes, subRes] = await Promise.all([
             fetch('/api/produccion/familias', { headers: this._headers() }),
-            fetch('/api/produccion/estaciones', { headers: this._headers() })
+            fetch('/api/produccion/estaciones', { headers: this._headers() }),
+            fetch('/api/produccion/subfamilias', { headers: this._headers() })
         ]);
         this._familias = await famRes.json();
         this._estaciones = await estRes.json();
+        this._subfamilias = await subRes.json();
         if (token != null && token !== this._tabToken) return; // respuesta de un tab viejo: descartar
         const container = document.getElementById('prodConfigContent');
         container.innerHTML = `
@@ -536,13 +538,16 @@ App.registerModule('prod_config', {
                     <div class="m-card-body" style="padding:0">
                         <div class="m-table-wrap">
                             <table><thead><tr>
-                                <th>Codigo</th><th>Nombre</th><th>Costo HH</th><th>Costo Energia</th><th>Estaciones Base</th><th>Acciones</th>
+                                <th>Codigo</th><th>Nombre</th><th>Subfamilias</th><th>Costo HH</th><th>Costo Energia</th><th>Estaciones Base</th><th>Acciones</th>
                             </tr></thead>
                             <tbody>${this._familias.map(f => {
                                 const estNames = (f.estaciones_base || []).map(e => `<span class="status-badge status-programada" style="margin:1px;font-size:10px">${escText(e.nombre_estacion)}</span>`).join(' ');
+                                const subs = (this._subfamilias || []).filter(s => s.familia_id === f.id);
+                                const subNames = subs.map(s => `<span class="status-badge" style="margin:1px;font-size:10px;background:#e0e7ff;color:#3730a3">${escText(s.nombre)}${s.codigos ? ' <b>(' + s.codigos + ')</b>' : ''}</span>`).join(' ');
                                 return `<tr>
                                     <td><strong>${escapeHtml(f.codigo_familia)}</strong></td>
                                     <td>${escapeHtml(f.nombre_familia)}</td>
+                                    <td>${subNames || '<span class="text-muted">Sin subfamilias</span>'}</td>
                                     <td>$${Number(f.costo_hh).toLocaleString('es-CL')}</td>
                                     <td>$${Number(f.costo_energia).toLocaleString('es-CL')}</td>
                                     <td>${estNames || '<span class="text-muted">Sin asignar</span>'}</td>
@@ -555,9 +560,50 @@ App.registerModule('prod_config', {
                         <div class="m-cards-mobile" id="famCardsMobile" style="display:none;padding:12px"></div>
                     </div>
                 </div>
+                ${this._subfamiliasSinFamilia()}
             </div>`;
         
         this._renderFamiliasCards();
+    },
+
+    // Subfamilias (familia del catalogo de codigos) todavia sin familia padre:
+    // se asignan desde aqui y quedan visibles como chips dentro de su familia
+    _subfamiliasSinFamilia() {
+        const sin = (this._subfamilias || []).filter(s => !s.familia_id);
+        if (!sin.length) return '';
+        return `
+                <div class="m-card" style="margin-top:12px">
+                    <div class="m-card-header">
+                        <h3 style="margin:0;font-size:13px">Subfamilias sin familia asignada <span style="color:#64748b;font-weight:400">(${sin.length})</span></h3>
+                    </div>
+                    <div class="m-card-body" style="padding:0">
+                        <div class="m-table-wrap"><table><thead><tr>
+                            <th>Subfamilia</th><th>Codigos</th><th>Asignar a familia</th>
+                        </tr></thead><tbody>
+                        ${sin.map(s => `<tr>
+                            <td><strong>${escapeHtml(s.nombre)}</strong></td>
+                            <td>${s.codigos || 0}</td>
+                            <td>
+                                <select class="form-control" style="max-width:300px;padding:6px 8px;font-size:11px" onchange="App.modules.prod_config.asignarSubfamilia(${s.id}, this.value)">
+                                    <option value="">-- Seleccionar familia --</option>
+                                    ${this._familias.map(f => `<option value="${f.id}">${escapeHtml(f.codigo_familia + ' · ' + f.nombre_familia)}</option>`).join('')}
+                                </select>
+                            </td>
+                        </tr>`).join('')}
+                        </tbody></table></div>
+                    </div>
+                </div>`;
+    },
+
+    async asignarSubfamilia(id, famId) {
+        try {
+            await apiJson(await fetch('/api/produccion/subfamilias/' + id, {
+                method: 'PUT', headers: this._headers(),
+                body: JSON.stringify({ familia_id: famId ? Number(famId) : null })
+            }));
+            App.showAlert('Subfamilia asignada a la familia');
+            this.loadFamilias();
+        } catch (e) { App.showAlert('Error: ' + e.message, 'danger'); }
     },
 
     _renderFamiliasCards() {

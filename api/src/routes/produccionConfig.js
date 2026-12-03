@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const config = require('../services/produccionConfig');
+const { query } = require('../config/database');
 const configTurnos = require('../services/configTurnos');
 const configVentanas = require('../services/configVentanas');
 const catalogos = require('../services/produccionCatalogos');
@@ -121,6 +122,28 @@ router.put('/api/produccion/familias/:id', canUpdate, asyncHandler(async (req, r
 
 router.delete('/api/produccion/familias/:id', canDelete, asyncHandler(async (req, res) => {
     await config.eliminarFamilia(Number(req.params.id));
+    res.json({ ok: true });
+}));
+
+// ---- SUBFAMILIAS: la 'familia' del catalogo de codigos es una SUBFAMILIA que
+// se enlaza con la familia de configuracion (costos/estaciones) ----
+router.get('/api/produccion/subfamilias', canView, asyncHandler(async (req, res) => {
+    const r = await query(`
+        SELECT s.id, s.nombre, s.familia_id, f.nombre_familia,
+               (SELECT COUNT(*) FROM produccion_codigos pc WHERE TRIM(pc.familia) = s.nombre) AS codigos
+        FROM familia_subfamilias s
+        LEFT JOIN familias_producto f ON f.id = s.familia_id
+        ORDER BY f.nombre_familia NULLS LAST, s.nombre`);
+    res.json(r.rows);
+}));
+
+router.put('/api/produccion/subfamilias/:id', canUpdate, asyncHandler(async (req, res) => {
+    const famId = req.body.familia_id ? Number(req.body.familia_id) : null;
+    if (famId) {
+        const existe = await query('SELECT 1 FROM familias_producto WHERE id = $1', [famId]);
+        if (!existe.rows.length) return res.status(400).json({ error: 'La familia no existe' });
+    }
+    await query('UPDATE familia_subfamilias SET familia_id = $1 WHERE id = $2', [famId, Number(req.params.id)]);
     res.json({ ok: true });
 }));
 

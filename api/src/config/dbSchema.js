@@ -1998,6 +1998,13 @@ async function runMigrations() {
             await query('ALTER TABLE produccion_ordenes ADD COLUMN IF NOT EXISTS procesos_plan VARCHAR(50)');
             await query('ALTER TABLE produccion_ordenes ADD COLUMN IF NOT EXISTS enlace_access VARCHAR(50)');
             await query('ALTER TABLE produccion_ordenes ADD COLUMN IF NOT EXISTS es_historico BOOLEAN DEFAULT FALSE');
+            // SUBFAMILIAS: la 'familia' del catalogo de codigos es una subfamilia
+            // enlazada con la familia de configuracion (costos/estaciones)
+            await query(`CREATE TABLE IF NOT EXISTS familia_subfamilias (
+                id SERIAL PRIMARY KEY,
+                familia_id INTEGER REFERENCES familias_producto(id) ON DELETE SET NULL,
+                nombre VARCHAR(150) NOT NULL UNIQUE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
         });
     });
 }
