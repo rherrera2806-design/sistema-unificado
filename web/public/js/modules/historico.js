@@ -327,16 +327,16 @@ App.registerModule('historico', {
         body.innerHTML = `
             <div class="hb-grid">
                 <div class="hb-kpis">
-                    ${this._kpi('📊', 'Tons. promedio mes', this._num(tons / meses, 1))}
-                    <div class="hb-kpi"><div class="hb-kpi-icon">🏭</div><div>
+                    ${this._kpi('📊', 'Tons. promedio mes', this._num(tons / meses, 1), 'morado')}
+                    <div class="hb-kpi c-azul"><div class="ic">🏭</div><div>
                         <div class="hb-kpi-lbl">Tons. año</div>
                         <div class="hb-kpi-val">${this._num(tonsAnio, 1)}${varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'up' : 'down') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''}</div>
                         ${tonsPrev ? '<div class="hb-kpi-sub">Año pasado (mismo periodo): ' + this._num(tonsPrev, 1) + '</div>' : ''}
                     </div></div>
-                    ${this._kpi('📦', 'Un promedio mes', this._num(tot.unidades / meses, 0))}
-                    ${this._kpi('🧱', 'Media M² mes', this._num(tot.m2 / meses, 0))}
-                    ${this._kpi('⚖', 'Tons. por día', this._num(tons / (dias || 1), 2))}
-                    ${this._kpi('📅', 'Cant. de días', this._num(dias, 0))}
+                    ${this._kpi('📦', 'Un promedio mes', this._num(tot.unidades / meses, 0), 'naranja')}
+                    ${this._kpi('🧱', 'Media M² mes', this._num(tot.m2 / meses, 0), 'cyan')}
+                    ${this._kpi('⚖', 'Tons. por día', this._num(tons / (dias || 1), 2), 'verde')}
+                    ${this._kpi('📅', 'Cant. de días', this._num(dias, 0), 'azul')}
                 </div>
                 <div class="hb-main">
                     ${this._graficoMeses(filas)}
@@ -355,8 +355,8 @@ App.registerModule('historico', {
             </div>`;
     },
 
-    _kpi(icon, lbl, val) {
-        return `<div class="hb-kpi"><div class="hb-kpi-icon">${icon}</div><div><div class="hb-kpi-lbl">${lbl}</div><div class="hb-kpi-val">${val}</div></div></div>`;
+    _kpi(icon, lbl, val, color) {
+        return `<div class="hb-kpi${color ? ' c-' + color : ''}"><div class="ic">${icon}</div><div><div class="hb-kpi-lbl">${lbl}</div><div class="hb-kpi-val">${val}</div></div></div>`;
     },
 
     // ---------- Gráfico de barras apiladas por mes × grupo ----------
@@ -880,10 +880,10 @@ App.registerModule('historico', {
         const pctMerma = kgFab > 0 && kgMerReal > 0 ? (kgMerReal / kgFab) * 100 : null;
         return `
             <div class="hb-kpis" style="width:100%;flex-direction:row;flex-wrap:wrap;margin-bottom:12px">
-                ${this._kpi('🏭', 'Kg fabricados', this._num(kgFab, 0))}
-                ${this._kpi('⚠', 'Kg mermados', this._num(kgMerReal, 0))}
-                ${this._kpi('📉', '% de Merma', pctMerma != null ? this._num(pctMerma, 2) + '%' : '-')}
-                ${this._kpi('💰', 'Valor mermado ($)', this._num(valorTotal, 0))}
+                ${this._kpi('🏭', 'Kg fabricados', this._num(kgFab, 0), 'azul')}
+                ${this._kpi('⚠', 'Kg mermados', this._num(kgMerReal, 0), 'rojo')}
+                ${this._kpi('📉', '% de Merma', pctMerma != null ? this._num(pctMerma, 2) + '%' : '-', 'naranja')}
+                ${this._kpi('💰', 'Valor mermado ($)', this._num(valorTotal, 0), 'verde')}
             </div>
             <div class="hb-grid" style="align-items:flex-start">
                 <div class="hb-kpis" style="width:330px;flex-shrink:0">
@@ -1151,20 +1151,20 @@ App.registerModule('historico', {
                 </div>
                 <div class="hb-main">
                     <div class="hb-bottom" style="grid-template-columns:1fr 1fr 1fr 1fr">
-                        <div class="hb-card"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Tons. ingresadas (FIngreso SAP)</span></div>
+                        <div class="hb-card hb-stat c-verde"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Tons. ingresadas (FIngreso SAP)</span></div>
                             <div style="padding:12px 14px">
                                 <div style="font-size:30px;font-weight:800">${this._num(tons, 1)}</div>
                                 <div class="hb-kpi-sub" style="margin-top:6px">vs año pasado: <b>${this._num(tonsPrev, 1)}</b>${varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'up' : 'down') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''}</div>
                             </div>
                         </div>
-                        <div class="hb-card"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Tons. promedio / día</span></div>
+                        <div class="hb-card hb-stat c-azul"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Tons. promedio / día</span></div>
                             <div style="padding:12px 14px">
                                 <div style="font-size:30px;font-weight:800">${this._num(promDia, 1)}</div>
                                 <div class="hb-kpi-sub" style="margin-top:6px">Días con ingreso: <b>${this._num(dias, 0)}</b></div>
                                 <div class="hb-kpi-sub">Venta proyectada al cierre: <b>${this._num(proyectada, 1)}</b></div>
                             </div>
                         </div>
-                        <div class="hb-card"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Las 4 unidades</span></div>
+                        <div class="hb-card hb-stat c-morado"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Las 4 unidades</span></div>
                             <div style="padding:12px 14px">
                                 <div class="hb-kpi-sub">Unidades: <b>${this._num(tot.unidades, 0)}</b></div>
                                 <div class="hb-kpi-sub">M²: <b>${this._num(tot.m2, 0)}</b></div>
@@ -1172,7 +1172,7 @@ App.registerModule('historico', {
                                 <div class="hb-kpi-sub">ml: <b>${this._num(tot.ml, 0)}</b></div>
                             </div>
                         </div>
-                        <div class="hb-card"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Resumen</span></div>
+                        <div class="hb-card hb-stat c-naranja"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Resumen</span></div>
                             <div style="padding:12px 14px">
                                 <div class="hb-kpi-sub">N° de pedidos (OVs): <b>${this._num(ovs.size, 0)}</b></div>
                                 <div class="hb-kpi-sub">Valor ingresado: <b>$${this._num(tot.valor, 0)}</b></div>
@@ -1360,10 +1360,25 @@ App.registerModule('historico', {
             .hb-loading{padding:40px;text-align:center;color:#64748b;font-size:13px}
             .hb-grid{display:flex;gap:12px;align-items:flex-start}
             .hb-kpis{display:flex;flex-direction:column;gap:10px;width:220px;flex-shrink:0}
-            .hb-kpi{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px}
+            .hb-kpi{position:relative;overflow:hidden;display:flex;align-items:center;gap:12px;background:linear-gradient(135deg,#ffffff 0%,#f8fafc 100%);border:1px solid #e2e8f0;border-radius:14px;padding:14px 18px 14px 22px;box-shadow:0 4px 14px rgba(15,23,42,.07);transition:transform .18s ease, box-shadow .18s ease}
+            .hb-kpi:hover{transform:translateY(-3px);box-shadow:0 12px 28px rgba(15,23,42,.13)}
+            .hb-kpi::before{content:'';position:absolute;left:0;top:0;bottom:0;width:6px;background:linear-gradient(180deg,#2563eb,#7c3aed)}
+            .hb-kpi.c-verde::before{background:linear-gradient(180deg,#22c55e,#16a34a)}
+            .hb-kpi.c-azul::before{background:linear-gradient(180deg,#3b82f6,#1e3a8a)}
+            .hb-kpi.c-naranja::before{background:linear-gradient(180deg,#f59e0b,#f97316)}
+            .hb-kpi.c-rojo::before{background:linear-gradient(180deg,#ef4444,#b91c1c)}
+            .hb-kpi.c-morado::before{background:linear-gradient(180deg,#8b5cf6,#6d28d9)}
+            .hb-kpi.c-cyan::before{background:linear-gradient(180deg,#22d3ee,#0891b2)}
+            .hb-kpi .ic{width:46px;height:46px;flex-shrink:0;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:21px;background:linear-gradient(135deg,#e0e7ff,#c7d2fe);box-shadow:inset 0 -2px 6px rgba(15,23,42,.08)}
+            .hb-kpi.c-verde .ic{background:linear-gradient(135deg,#dcfce7,#bbf7d0)}
+            .hb-kpi.c-azul .ic{background:linear-gradient(135deg,#dbeafe,#bfdbfe)}
+            .hb-kpi.c-naranja .ic{background:linear-gradient(135deg,#fef3c7,#fde68a)}
+            .hb-kpi.c-rojo .ic{background:linear-gradient(135deg,#fee2e2,#fecaca)}
+            .hb-kpi.c-morado .ic{background:linear-gradient(135deg,#ede9fe,#ddd6fe)}
+            .hb-kpi.c-cyan .ic{background:linear-gradient(135deg,#cffafe,#a5f3fc)}
             .hb-kpi-icon{font-size:22px}
-            .hb-kpi-lbl{font-size:9.5px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.4px}
-            .hb-kpi-val{font-size:20px;font-weight:800;color:#0f172a;font-variant-numeric:tabular-nums}
+            .hb-kpi-lbl{font-size:9.5px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.6px}
+            .hb-kpi-val{font-size:23px;font-weight:800;line-height:1.15;background:linear-gradient(135deg,#0f172a,#334155);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;font-variant-numeric:tabular-nums}
             .hb-kpi-sub{font-size:10px;color:#94a3b8;margin-top:2px;font-variant-numeric:tabular-nums}
             .hb-var{font-size:12px;font-weight:800}
             .hb-var.up{color:#16a34a}
@@ -1373,6 +1388,15 @@ App.registerModule('historico', {
             .hb-tab.active{background:#0f172a;color:#fff;border-color:#0f172a}
             .hb-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
             .hb-card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden}
+            .hb-stat{position:relative;overflow:hidden;border-radius:14px;box-shadow:0 4px 14px rgba(15,23,42,.07);transition:transform .18s ease, box-shadow .18s ease;background:linear-gradient(160deg,#ffffff,#f8fafc)}
+            .hb-stat:hover{transform:translateY(-3px);box-shadow:0 12px 28px rgba(15,23,42,.13)}
+            .hb-stat::before{content:'';position:absolute;left:0;top:0;bottom:0;width:6px;z-index:1;background:linear-gradient(180deg,#2563eb,#7c3aed)}
+            .hb-stat.c-verde::before{background:linear-gradient(180deg,#22c55e,#16a34a)}
+            .hb-stat.c-azul::before{background:linear-gradient(180deg,#3b82f6,#1e3a8a)}
+            .hb-stat.c-naranja::before{background:linear-gradient(180deg,#f59e0b,#f97316)}
+            .hb-stat.c-rojo::before{background:linear-gradient(180deg,#ef4444,#b91c1c)}
+            .hb-stat.c-morado::before{background:linear-gradient(180deg,#8b5cf6,#6d28d9)}
+            .hb-stat .card-head{background:linear-gradient(135deg,#f8fafc,#eef2ff)}
             .hb-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 14px;border-bottom:1px solid #f1f5f9}
             .hb-card-title{font-size:11px;font-weight:800;color:#0f172a;text-transform:uppercase;letter-spacing:.6px}
             .hb-sub2{font-size:9.5px;color:#94a3b8;font-weight:600}
