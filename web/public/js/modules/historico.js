@@ -278,7 +278,7 @@ App.registerModule('historico', {
             if (this._anios.length && !this._anios.includes(anio)) return false;
             if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
             if (!contiene(f.cliente, this._f.cliente)) return false;
-            if (!contiene(f.familia, this._f.familia)) return false;
+            if (!contiene(f.familia, this._f.familia) && !contiene(f.familia_padre, this._f.familia)) return false;
             if (!contiene(f.grupo, this._f.grupo)) return false;
             if (!contiene(f.vendedor, this._f.vendedor)) return false;
             if (!contiene(f.entrega, this._f.entrega)) return false;
@@ -338,12 +338,13 @@ App.registerModule('historico', {
             return;
         }
 
-        const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
+        const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0, valor: 0 };
         for (const f of filas) {
             tot.unidades += Number(f.unidades || 0);
             tot.kilos += Number(f.kilos || 0);
             tot.m2 += Number(f.m2 || 0);
             tot.ml += Number(f.ml || 0);
+            tot.valor += Number(f.valor || 0);
         }
         const meses = new Set(filas.map(f => f.mes)).size || 1;
         const dias = this._diasFiltrados();
@@ -366,6 +367,7 @@ App.registerModule('historico', {
             <div class="hb-grid">
                 <div class="hb-kpis">
                     ${this._kpi('📊', 'Tons. promedio mes', this._num(tons / meses, 1), 'morado')}
+                    ${this._kpi('💵', 'Valor por tonelada ($/t)', tot.valor > 0 && tons > 0 ? this._num(tot.valor / tons, 0) : 's/precio', 'verde')}
                     <div class="hb-kpi c-azul"><div class="ic">🏭</div><div>
                         <div class="hb-kpi-lbl">Tons. año</div>
                         <div class="hb-kpi-val">${this._num(tonsAnio, 1)}${varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'up' : 'down') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''}</div>
@@ -400,12 +402,12 @@ App.registerModule('historico', {
     // ---------- Gráfico de barras apiladas por mes × grupo ----------
     _graficoMeses(filas) {
         const metrica = this._metrica;
-        const etiquetas = { kilos: 'TONELADAS FABRICADAS POR MES', unidades: 'UNIDADES FABRICADAS POR MES', m2: 'M² FABRICADOS POR MES', ml: 'METROS LINEALES FABRICADOS POR MES' };
-        const unidadFmt = { kilos: ' t', unidades: ' und', m2: ' m²', ml: ' ml' };
+        const etiquetas = { kilos: 'TONELADAS FABRICADAS POR MES', unidades: 'UNIDADES FABRICADAS POR MES', m2: 'M² FABRICADOS POR MES', ml: 'METROS LINEALES FABRICADOS POR MES', valor: 'VALOR FABRICADO POR MES' };
+        const unidadFmt = { kilos: ' t', unidades: ' und', m2: ' m²', ml: ' ml', valor: ' $' };
         const porMes = {};
         const gruposSet = new Set();
         for (const f of filas) {
-            const v = metrica === 'kilos' ? Number(f.kilos || 0) / 1000 : Number(f[metrica] || 0);
+            const v = metrica === 'kilos' ? Number(f.kilos || 0) / 1000 : metrica === 'valor' ? Number(f.valor || 0) : Number(f[metrica] || 0);
             porMes[f.mes] = porMes[f.mes] || { total: 0, porGrupo: {} };
             porMes[f.mes].porGrupo[f.grupo] = (porMes[f.mes].porGrupo[f.grupo] || 0) + v;
             porMes[f.mes].total += v;
@@ -422,7 +424,7 @@ App.registerModule('historico', {
             <div class="hb-card">
                 <div class="hb-card-head">
                     <span class="hb-card-title">${etiquetas[metrica]}</span>
-                    <div class="hb-chips">${['kilos', 'unidades', 'm2', 'ml'].map(m => `<button class="hb-chip ${metrica === m ? 'on' : ''}" onclick="App.modules.historico.setMetrica('${m}')">${m === 'kilos' ? 'Tons' : m === 'unidades' ? 'Un' : m === 'm2' ? 'M²' : 'ml'}</button>`).join('')}</div>
+                    <div class="hb-chips">${['kilos', 'unidades', 'm2', 'ml', 'valor'].map(m => `<button class="hb-chip ${metrica === m ? 'on' : ''}" onclick="App.modules.historico.setMetrica('${m}')">${m === 'kilos' ? 'Tons' : m === 'unidades' ? 'Un' : m === 'm2' ? 'M²' : m === 'ml' ? 'ml' : 'Valor $'}</button>`).join('')}</div>
                 </div>
                 <div class="hb-chart">
                     <div class="hb-bars">
@@ -451,25 +453,27 @@ App.registerModule('historico', {
             </div>`;
     },
 
-    // ---------- Tabla familias con las 4 unidades ----------
+    // ---------- Tabla familias con las 4 unidades (por FAMILIA real) ----------
     _tablaFamilias(filas) {
         const mapa = {};
         for (const f of filas) {
-            const k = f.familia || 'Sin familia';
-            if (!mapa[k]) mapa[k] = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
+            // FAMILIA real (la de Configuracion > Familias), no la subfamilia
+            const k = f.familia_padre || f.familia || 'Sin familia';
+            if (!mapa[k]) mapa[k] = { unidades: 0, kilos: 0, m2: 0, ml: 0, valor: 0 };
             mapa[k].unidades += Number(f.unidades || 0);
             mapa[k].kilos += Number(f.kilos || 0);
             mapa[k].m2 += Number(f.m2 || 0);
             mapa[k].ml += Number(f.ml || 0);
+            mapa[k].valor += Number(f.valor || 0);
         }
         const fams = Object.keys(mapa).sort((a, b) => mapa[b].kilos - mapa[a].kilos);
-        const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0 };
-        Object.values(mapa).forEach(v => { tot.unidades += v.unidades; tot.kilos += v.kilos; tot.m2 += v.m2; tot.ml += v.ml; });
+        const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0, valor: 0 };
+        Object.values(mapa).forEach(v => { tot.unidades += v.unidades; tot.kilos += v.kilos; tot.m2 += v.m2; tot.ml += v.ml; tot.valor += v.valor; });
         return `
             <div class="hb-card">
-                <div class="hb-card-head"><span class="hb-card-title">Familia · las 4 unidades</span></div>
+                <div class="hb-card-head"><span class="hb-card-title">Familia · las 4 unidades + valor</span></div>
                 <div class="hb-table-wrap"><table class="hb-table">
-                    <thead><tr><th class="sticky">Familia</th><th>Un</th><th>M²</th><th>Tons</th><th>ml</th></tr></thead>
+                    <thead><tr><th class="sticky">Familia</th><th>Un</th><th>M²</th><th>Tons</th><th>ml</th><th class="tot">Valor $</th></tr></thead>
                     <tbody>
                         ${fams.map(f => `<tr>
                             <td class="sticky name">${escText(f)}</td>
@@ -477,10 +481,12 @@ App.registerModule('historico', {
                             <td>${this._num(mapa[f].m2, 0)}</td>
                             <td><b>${this._num(mapa[f].kilos / 1000, 1)}</b></td>
                             <td>${this._num(mapa[f].ml, 0)}</td>
+                            <td class="tot ${mapa[f].valor ? '' : 'dim'}">${mapa[f].valor ? this._num(mapa[f].valor, 0) : 's/precio'}</td>
                         </tr>`).join('')}
                         <tr class="total-row"><td class="sticky">Total</td>
                             <td>${this._num(tot.unidades, 0)}</td><td>${this._num(tot.m2, 0)}</td>
-                            <td>${this._num(tot.kilos / 1000, 1)}</td><td>${this._num(tot.ml, 0)}</td></tr>
+                            <td>${this._num(tot.kilos / 1000, 1)}</td><td>${this._num(tot.ml, 0)}</td>
+                            <td>${this._num(tot.valor, 0)}</td></tr>
                     </tbody>
                 </table></div>
             </div>`;

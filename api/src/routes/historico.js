@@ -24,9 +24,11 @@ const BASE_SQL = `
                ${M2_UNIDAD} * t.cantidad AS m2,
                ${KG_UNIDAD} * t.cantidad AS kilos,
                ${ML_UNIDAD} * t.cantidad AS ml,
+               sp.precio_unitario * t.cantidad AS valor,
                COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
                COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
                COALESCE(pc.familia, 'Sin familia') AS familia,
+               COALESCE(fp.nombre_familia, 'Sin familia') AS familia_padre,
                COALESCE(pc.grupo, 'Sin grupo') AS grupo,
                -- Tipo de entrega REAL: primero la ruta del pedido (Despacho/Retira
                -- del Access) - el tipo_entrega de la orden muchas veces quedo con
@@ -43,6 +45,16 @@ const BASE_SQL = `
             SELECT pc2.familia, pc2.grupo FROM produccion_codigos pc2
             WHERE pc2.codigo = o.codigo_producto LIMIT 1
         ) pc ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT sp2.precio_unitario FROM sap_precios sp2
+            WHERE sp2.pedido_sap_id = o.pedido_sap_id AND sp2.item_numero = o.item_numero
+            LIMIT 1
+        ) sp ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT f2.nombre_familia FROM familia_subfamilias fs2
+            JOIN familias_producto f2 ON f2.id = fs2.familia_id
+            WHERE LOWER(TRIM(fs2.nombre)) = LOWER(TRIM(pc.familia)) LIMIT 1
+        ) fp ON TRUE
         WHERE ($1::date IS NULL OR t.fecha >= $1) AND ($2::date IS NULL OR t.fecha <= $2)
     )`;
 
@@ -82,13 +94,14 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
                 FROM base GROUP BY 1
             )
             SELECT b.*, d.dias AS dias_mes FROM (
-                SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, grupo, familia, vendedor, entrega, cliente,
+                SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, grupo, familia, familia_padre, vendedor, entrega, cliente,
                        SUM(unidades)::int AS unidades,
                        ROUND(SUM(kilos)::numeric, 2) AS kilos,
                        ROUND(SUM(m2)::numeric, 2) AS m2,
-                       ROUND(SUM(ml)::numeric, 2) AS ml
+                       ROUND(SUM(ml)::numeric, 2) AS ml,
+                       ROUND(SUM(valor)::numeric, 0) AS valor
                 FROM base${where}
-                GROUP BY 1, 2, 3, 4, 5, 6
+                GROUP BY 1, 2, 3, 4, 5, 6, 7
             ) b JOIN dias d ON d.mes = b.mes`, params);
             // CONSUMO DE MATERIA PRIMA (receta BOM): cada entrega se descompone en
             // las MP de la receta de su codigo. kilos_mp = m2 * espesor_mp * cantidad
