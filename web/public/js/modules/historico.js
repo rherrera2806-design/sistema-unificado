@@ -1358,7 +1358,8 @@ App.registerModule('historico', {
     // ============================================================
     _recUnidades(r) {
         // Las 4 unidades de las piezas reclamadas (los items ya traen kg y m2)
-        const un = { un: 0, m2: 0, kg: 0, ml: 0 };
+        // y el COSTO con la formula canonica del sistema (cantidad x valor_unitario)
+        const un = { un: 0, m2: 0, kg: 0, ml: 0, costo: 0 };
         let items = r.items;
         if (typeof items === 'string') { try { items = JSON.parse(items); } catch (e) { items = []; } }
         for (const it of (Array.isArray(items) ? items : [])) {
@@ -1367,7 +1368,10 @@ App.registerModule('historico', {
             un.m2 += Number(it.m2 || 0);
             un.kg += Number(it.kg || 0);
             un.ml += (2 * (Number(it.ancho || 0) + Number(it.alto || 0)) / 1000) * cant;
+            const vu = Number(it.valor_unitario);
+            un.costo += (Number.isFinite(vu) ? vu : 0) * (cant !== 0 ? cant : 1);
         }
+        if (!un.costo) un.costo = Number(r.costo_total || 0);
         return un;
     },
     _recFiltradas() {
@@ -1429,35 +1433,38 @@ App.registerModule('historico', {
         const det = this._recFiltradas();
         if (!det.length) return '<div class="hb-loading">Sin reclamos con los filtros seleccionados</div>';
         const tot = { un: 0, m2: 0, kg: 0, ml: 0, costo: 0, cierres: 0, dias: 0, resueltos: 0 };
+        const resol = { fab: 0, repro: 0, rech: 0, sin: 0 };
         for (const r of det) {
             const u = this._recUnidades(r);
             tot.un += u.un; tot.m2 += u.m2; tot.kg += u.kg; tot.ml += u.ml;
-            tot.costo += Number(r.costo_total || 0);
+            tot.costo += u.costo;
             if (r.dias_cierre != null) { tot.dias += Number(r.dias_cierre); tot.cierres++; }
+            const res = String(r.resolucion || '').toLowerCase();
             if (/final|resuel|cerrad/i.test(String(r.estado || ''))) tot.resueltos++;
+            if (res.includes('fabric')) resol.fab++;
+            else if (res.includes('repro')) resol.repro++;
+            else if (res.includes('rechaz')) resol.rech++;
+            else resol.sin++;
         }
+        const meses = new Set(det.map(r => r.mes)).size || 1;
         const pctRes = det.length ? (tot.resueltos / det.length) * 100 : 0;
         const diasProm = tot.cierres ? tot.dias / tot.cierres : 0;
-        // comparacion contra el mismo periodo del anio anterior
         const anioSel = this._anios.length ? [...this._anios].sort().slice(-1)[0]
             : (det.map(r => (r.mes || '').slice(0, 4)).sort().slice(-1)[0] || '');
-        const prev = (this._anios.length <= 1) ? (this._rec.detalle || []).filter(r => {
-            if ((r.mes || '').slice(0, 4) !== String(Number(anioSel) - 1)) return false;
-            if (this._mesSel.length && !this._mesSel.includes(Number((r.mes || '').slice(5, 7)))) return false;
-            return true;
-        }).length : 0;
-        const varPct = prev > 0 ? ((det.length - prev) / prev) * 100 : null;
         return `
-            <div class="hb-kpis" style="width:100%;flex-direction:row;flex-wrap:wrap;margin-bottom:12px">
-                <div class="hb-kpi c-rojo"><div class="ic">🛎</div><div>
-                    <div class="hb-kpi-lbl">Reclamos del periodo</div>
-                    <div class="hb-kpi-val">${this._num(det.length, 0)}${varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'down' : 'up') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''}</div>
-                    ${prev ? '<div class="hb-kpi-sub">Año pasado (mismo periodo): ' + this._num(prev, 0) + '</div>' : ''}
-                </div></div>
-                ${this._kpi('💰', 'Costo total ($)', this._num(tot.costo, 0), 'naranja')}
-                ${this._kpi('✅', '% Resueltos', this._num(pctRes, 1) + '%', 'verde')}
-                ${this._kpi('⏱', 'Días prom. de cierre', this._num(diasProm, 1), 'azul')}
-                ${this._kpi('📦', 'Piezas afectadas', this._num(tot.un, 0), 'morado')}
+            ${this._rqBlocks(det, tot, resol, pctRes, meses, anioSel)}
+            <div class="hb-bottom" style="grid-template-columns:1.5fr 1fr">
+                ${this._rqBarrasMes(det)}
+                ${this._rqDonutEstado(det, resol)}
+            </div>
+            <div class="hb-bottom" style="grid-template-columns:1fr 1fr 1fr;margin-top:12px">
+                ${this._rqResoluciones(resol)}
+                ${this._rqBarrasH('Principales motivos', det, r => this._tCase(r.motivo || 'Sin motivo'), r => 1, '#2563eb')}
+                ${this._rqBarrasH('Clientes con más reclamos', det, r => this._tCase((r.cliente || 'Sin cliente').slice(0, 32)), r => 1, '#2563eb')}
+            </div>
+            <div class="hb-bottom" style="grid-template-columns:1fr 1fr;margin-top:12px">
+                ${this._rqPerdidaResp(det)}
+                ${this._rqDiasSemana(det)}
             </div>
             ${this._graficoRecMes(det)}
             <div class="hb-bottom" style="grid-template-columns:1fr 1fr 1fr;margin-top:12px">
@@ -1466,6 +1473,192 @@ App.registerModule('historico', {
                 ${this._tablaRec('Top vendedores', det, r => r.vendedor || 'Sin vendedor')}
             </div>
             ${this._tablaRecDetalle(det)}`;
+    },
+
+    // ---------- Tarjetas estilo Reporte de Reclamos ----------
+    _rqBlocks(det, tot, resol, pctRes, meses, anioSel) {
+        const costoProm = meses ? Math.round(tot.costo / meses) : 0;
+        // Responsable con mayor perdida
+        const respMap = {};
+        for (const r of det) {
+            const k = this._tCase(r.responsable_falla || 'Sin responsable');
+            respMap[k] = (respMap[k] || 0) + this._recUnidades(r).costo;
+        }
+        const mayorResp = Object.entries(respMap).sort((a, b) => b[1] - a[1])[0];
+        return `
+        <div class="rq-blocks">
+            <div class="rq-block">
+                <div class="k">📊 ¿Cuántos reclamos?</div>
+                <div class="v">${this._num(det.length, 0)} <small>en ${escText(anioSel)}</small></div>
+                <div class="chips">
+                    <span class="rq-chip"><b>${this._num(det.length / meses, 0)}</b> promedio/mes</span>
+                    <span class="rq-chip"><b>${this._num(meses, 0)}</b> meses activos</span>
+                </div>
+            </div>
+            <div class="rq-block">
+                <div class="k">💰 ¿Cuánto cuesta?</div>
+                <div class="v rq-red">$${this._num(tot.costo, 0)}</div>
+                <div class="chips">
+                    <span class="rq-chip"><b class="rq-red">$${this._num(costoProm, 0)}</b> promedio/mes</span>
+                    ${mayorResp ? `<span class="rq-chip a">Mayor: <b>${escText(mayorResp[0])}</b></span>` : ''}
+                </div>
+            </div>
+            <div class="rq-block">
+                <div class="k">✅ ¿Cómo se resuelve?</div>
+                <div class="v rq-green">${this._num(pctRes, 0)}% <small>resuelto</small></div>
+                <div class="chips">
+                    <span class="rq-chip g"><b>${this._num(resol.fab, 0)}</b> fabricación nueva</span>
+                    <span class="rq-chip a"><b>${this._num(resol.repro, 0)}</b> reproceso</span>
+                    <span class="rq-chip r"><b>${this._num(resol.rech, 0)}</b> rechazadas</span>
+                </div>
+            </div>
+        </div>`;
+    },
+
+    // ---------- Barras por mes estilo reporte (azul + mes en curso ambar) ----------
+    _rqBarrasMes(det) {
+        const mapa = {};
+        for (const r of det) {
+            const k = r.mes || '';
+            mapa[k] = (mapa[k] || 0) + 1;
+        }
+        const meses = Object.keys(mapa).sort();
+        const max = Math.max(...meses.map(m => mapa[m]), 1);
+        const hoy = new Date();
+        const mesActual = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0');
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Reclamos por mes</span><span class="hb-sub2">conteo de ingresos · barra ámbar = mes en curso</span></div>
+                <div class="hb-bars-wrap" style="padding:14px 18px">
+                    <div class="hb-bars" style="height:230px">
+                        ${meses.map(m => `<div class="hb-bar-col">
+                            <div class="hb-bar-total">${this._num(mapa[m], 0)}</div>
+                            <div class="hb-bar" style="height:${Math.max((mapa[m] / max) * 100, 4)}%;background:${m === mesActual ? '#f59e0b' : '#2563eb'};border-radius:6px 6px 0 0" title="${escText(m)}: ${mapa[m]} reclamos"></div>
+                            <div class="hb-bar-lbl">${escText(m.slice(5) + '/' + m.slice(2, 4))}</div>
+                        </div>`).join('')}
+                    </div>
+                </div>
+            </div>`;
+    },
+
+    // ---------- Donut por estado con total al centro ----------
+    _rqDonutEstado(det, resol) {
+        const est = { fin: 0, pend: 0, rech: 0 };
+        for (const r of det) {
+            const e = String(r.estado || '');
+            const res = String(r.resolucion || '').toLowerCase();
+            if (res.includes('rechaz')) est.rech++;
+            else if (/final|resuel|cerrad/i.test(e)) est.fin++;
+            else est.pend++;
+        }
+        const total = det.length || 1;
+        const pFin = (est.fin / total) * 100, pPend = (est.pend / total) * 100;
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Por estado</span><span class="hb-sub2">situación actual</span></div>
+                <div class="donut-wrap" style="padding:18px">
+                    <div class="donut" style="width:150px;height:150px;background:conic-gradient(#16a34a 0 ${pFin}%, #f59e0b ${pFin}% ${pFin + pPend}%, #dc2626 ${pFin + pPend}% 100%)">
+                        <div class="hole" style="display:flex;flex-direction:column;align-items:center;justify-content:center">
+                            <b style="font-size:22px">${this._num(det.length, 0)}</b>
+                            <span style="font-size:9px;color:#94a3b8;font-weight:700">TOTAL</span>
+                        </div>
+                    </div>
+                    <div class="donut-list" style="gap:9px">
+                        <div class="di"><i style="background:#16a34a"></i><span class="k">Finalizados</span><span class="v">${this._num(est.fin, 0)}</span></div>
+                        <div class="di"><i style="background:#f59e0b"></i><span class="k">Pendientes</span><span class="v">${this._num(est.pend, 0)}</span></div>
+                        <div class="di"><i style="background:#dc2626"></i><span class="k">Rechazadas</span><span class="v">${this._num(est.rech, 0)}</span></div>
+                    </div>
+                </div>
+            </div>`;
+    },
+
+    // ---------- Panel de resoluciones (barras con color) ----------
+    _rqResoluciones(resol) {
+        const filas = [
+            ['Sin resolver', resol.sin, '#94a3b8'],
+            ['Aceptada · Reproceso', resol.repro, '#f59e0b'],
+            ['Aceptada · Fabricación nueva', resol.fab, '#16a34a'],
+            ['Rechazadas', resol.rech, '#dc2626']
+        ];
+        const max = Math.max(...filas.map(f => f[1]), 1);
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Resoluciones</span><span class="hb-sub2">cómo terminaron</span></div>
+                <div class="hb-hbars">
+                    ${filas.map(([lbl, v, col]) => `
+                        <div class="hb-hbar-row" style="flex-direction:column;align-items:stretch;gap:4px">
+                            <div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:#475569;font-weight:600">${lbl}</span><b>${this._num(v, 0)}</b></div>
+                            <div class="hb-hbar-track"><div style="width:${Math.max((v / max) * 100, 2)}%;background:${col};height:100%;border-radius:6px"></div></div>
+                        </div>`).join('')}
+                </div>
+            </div>`;
+    },
+
+    // ---------- Barras horizontales genericas (motivos / clientes) ----------
+    _rqBarrasH(titulo, det, campoFn, valFn, color) {
+        const mapa = {};
+        for (const r of det) {
+            const k = campoFn(r);
+            mapa[k] = (mapa[k] || 0) + valFn(r);
+        }
+        const filas = Object.entries(mapa).sort((a, b) => b[1] - a[1]).slice(0, 5);
+        const max = Math.max(...filas.map(f => f[1]), 1);
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">${titulo}</span></div>
+                <div class="hb-hbars">
+                    ${filas.map(([k, v]) => `
+                        <div class="hb-hbar-row" style="flex-direction:column;align-items:stretch;gap:4px">
+                            <div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:#475569;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escText(k)}</span><b>${this._num(v, 0)}</b></div>
+                            <div class="hb-hbar-track"><div style="width:${Math.max((v / max) * 100, 2)}%;background:${color};height:100%;border-radius:6px"></div></div>
+                        </div>`).join('')}
+                </div>
+            </div>`;
+    },
+
+    // ---------- Pérdida por responsable de falla (colores + $) ----------
+    _rqPerdidaResp(det) {
+        const mapa = {};
+        for (const r of det) {
+            const k = this._tCase(r.responsable_falla || 'Sin responsable');
+            mapa[k] = (mapa[k] || 0) + this._recUnidades(r).costo;
+        }
+        const filas = Object.entries(mapa).sort((a, b) => b[1] - a[1]).slice(0, 6);
+        const max = Math.max(...filas.map(f => f[1]), 1);
+        const colores = ['#dc2626', '#f59e0b', '#f59e0b', '#94a3b8', '#94a3b8', '#94a3b8'];
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Pérdida por responsable de falla</span><span class="hb-sub2">costo en pesos</span></div>
+                <div class="hb-hbars">
+                    ${filas.map(([k, v], i) => `
+                        <div class="hb-hbar-row" style="flex-direction:column;align-items:stretch;gap:4px">
+                            <div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:#475569;font-weight:600">${escText(k)}</span><b class="rq-red">$${this._num(v, 0)}</b></div>
+                            <div class="hb-hbar-track"><div style="width:${Math.max((v / max) * 100, 2)}%;background:${colores[i] || '#94a3b8'};height:100%;border-radius:6px"></div></div>
+                        </div>`).join('')}
+                </div>
+            </div>`;
+    },
+
+    // ---------- Ingresos por día de semana ----------
+    _rqDiasSemana(det) {
+        const nombres = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+        const mapa = [0, 0, 0, 0, 0, 0, 0];
+        for (const r of det) {
+            const d = new Date((r.fecha || '').replace(' ', 'T'));
+            if (!isNaN(d)) mapa[d.getDay()]++;
+        }
+        const max = Math.max(...mapa, 1);
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head"><span class="hb-card-title">Ingresos por día de semana</span><span class="hb-sub2">cuándo se reportan los reclamos</span></div>
+                <div class="hb-bars-wrap" style="padding:14px 18px"><div class="hb-bars" style="height:200px">
+                    ${mapa.map((v, i) => `<div class="hb-bar-col">
+                        <div class="hb-bar-total">${this._num(v, 0)}</div>
+                        <div class="hb-bar" style="height:${Math.max((v / max) * 100, 3)}%;background:#2563eb;border-radius:6px 6px 0 0"></div>
+                        <div class="hb-bar-lbl">${nombres[i]}</div>
+                    </div>`).join('')}
+                </div></div>
+            </div>`;
     },
 
     _graficoRecMes(det) {
@@ -1678,6 +1871,20 @@ App.registerModule('historico', {
             .hb-pos{color:#16a34a;font-weight:800}
             .hb-neg{color:#dc2626;font-weight:800}
             .hb-dot{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:7px;vertical-align:middle}
+            .rq-blocks{display:grid;grid-template-columns:1fr 1fr 1fr;gap:13px;margin-bottom:12px}
+            .rq-block{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:15px 18px;transition:transform .18s ease, box-shadow .18s ease}
+            .rq-block:hover{transform:translateY(-2px);box-shadow:0 10px 24px rgba(15,23,42,.12)}
+            .rq-block .k{font-size:10px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;color:#8494a8}
+            .rq-block .v{font-size:38px;font-weight:800;line-height:1.05;margin-top:3px;letter-spacing:-.5px;color:#0f172a}
+            .rq-block .v small{font-size:14px;font-weight:600;color:#8494a8;margin-left:4px;letter-spacing:0}
+            .rq-block .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+            .rq-chip{font-size:10.5px;font-weight:700;background:#f1f5f9;color:#475569;padding:3px 10px;border-radius:20px;white-space:nowrap;font-variant-numeric:tabular-nums}
+            .rq-chip b{color:#0f172a;font-weight:800}
+            .rq-chip.g{background:#dcfce7;color:#15803d}
+            .rq-chip.r{background:#fee2e2;color:#b91c1c}
+            .rq-chip.a{background:#fef3c7;color:#b45309}
+            .rq-red{color:#dc2626}
+            .rq-green{color:#16a34a}
             .hb-legend{display:flex;gap:12px;flex-wrap:wrap;padding:10px 2px 2px;border-top:1px solid #f1f5f9;margin-top:8px}
             .hb-leg{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:700;color:#475569}
             .hb-leg i{width:10px;height:10px;border-radius:3px;display:inline-block}

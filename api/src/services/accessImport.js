@@ -9,6 +9,14 @@ const { query, pool } = require('../config/database');
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const txt = (v) => String(v == null ? '' : v).trim();
 const fecha = (v) => {
+    if (v == null || v === '') return null;
+    // Date real (leido de una tabla intermedia): se formatea en hora LOCAL
+    // (toISOString lo correria de dia por la zona horaria)
+    if (v instanceof Date && !isNaN(v)) {
+        const p2 = (n) => String(n).padStart(2, '0');
+        return v.getFullYear() + '-' + p2(v.getMonth() + 1) + '-' + p2(v.getDate())
+            + ' ' + p2(v.getHours()) + ':' + p2(v.getMinutes()) + ':' + p2(v.getSeconds());
+    }
     const s = txt(v);
     if (!s) return null;
     const d = new Date(s.replace(' ', 'T'));
@@ -331,7 +339,9 @@ async function importarTabla(tabla, filas) {
                     item: txt(d.Item), cantidad: u, ancho, alto,
                     m2: Math.round(m2u * u * 10000) / 10000,
                     kg: Math.round(kgu * u * 100) / 100,
-                    valor_unitario: num(d.Valor_Devolucion) || 0,
+                    // valor UNITARIO: el total dividido por la cantidad (la
+                    // formula canonica del sistema es cantidad x valor_unitario)
+                    valor_unitario: Math.round(((num(d.Valor_Devolucion) || 0) / u) * 100) / 100,
                     descripcion: ''
                 }];
                 reclamos.push({
