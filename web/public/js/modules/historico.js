@@ -14,6 +14,7 @@ App.registerModule('historico', {
     _ped: null,
     _pedF: { grupo: [], cliente: '', vendedor: '', tipo: '' },
     _pedMetrica: 'kilos',
+    _pedVista: 'mes',
     _dias: 0,
     _meses: 0,
     _f: { desde: '2021-01-01', hasta: '', cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' },
@@ -1197,13 +1198,16 @@ App.registerModule('historico', {
             : met === 'ml' ? Number(f.ml || 0)
             : Number(f.kilos || 0) / 1000;
         const etiqueta = { kilos: 'Tons', unidades: 'Un', m2: 'M²', ml: 'ml', valor: 'Valor $' }[met];
+        // Vista por MES (agrupado) o DIA a dia
+        const porDia = this._pedVista === 'dia';
         const porMes = {};
         const gruposSet = new Set();
         for (const f of filas) {
+            const k = porDia ? (f.dia || f.mes) : f.mes;
             const v = val(f);
-            porMes[f.mes] = porMes[f.mes] || { total: 0, porGrupo: {} };
-            porMes[f.mes].porGrupo[f.grupo] = (porMes[f.mes].porGrupo[f.grupo] || 0) + v;
-            porMes[f.mes].total += v;
+            porMes[k] = porMes[k] || { total: 0, porGrupo: {} };
+            porMes[k].porGrupo[f.grupo] = (porMes[k].porGrupo[f.grupo] || 0) + v;
+            porMes[k].total += v;
             gruposSet.add(f.grupo);
         }
         const meses = Object.keys(porMes).sort();
@@ -1216,8 +1220,12 @@ App.registerModule('historico', {
         return `
             <div class="hb-card" style="margin-top:12px">
                 <div class="hb-card-head">
-                    <span class="hb-card-title">Ingresado por fecha y grupo · ${etiqueta}</span>
-                    <div class="hb-chips">${[['kilos', 'Tons'], ['unidades', 'Un'], ['m2', 'M²'], ['ml', 'ml'], ['valor', 'Valor $']].map(([m, l]) => `<button class="hb-chip ${met === m ? 'on' : ''}" onclick="App.modules.historico.setPedMetrica('${m}')">${l}</button>`).join('')}</div>
+                    <span class="hb-card-title">Ingresado por ${porDia ? 'día' : 'fecha'} y grupo · ${etiqueta}</span>
+                    <div class="hb-chips">
+                        <button class="hb-chip ${!porDia ? 'on' : ''}" onclick="App.modules.historico.setPedVista('mes')">Por mes</button>
+                        <button class="hb-chip ${porDia ? 'on' : ''}" onclick="App.modules.historico.setPedVista('dia')">Por día</button>
+                        ${[['kilos', 'Tons'], ['unidades', 'Un'], ['m2', 'M²'], ['ml', 'ml'], ['valor', 'Valor $']].map(([m, l]) => `<button class="hb-chip ${met === m ? 'on' : ''}" onclick="App.modules.historico.setPedMetrica('${m}')">${l}</button>`).join('')}
+                    </div>
                 </div>
                 <div class="hb-chart">
                     <div class="hb-bars">
@@ -1232,7 +1240,7 @@ App.registerModule('historico', {
                                         return `<div class="hb-seg" style="flex:${v};background:${this._col(g)}" title="${escText(g)}: ${this._num(v, 1)} ${etiqueta}"><span class="hb-seg-val" style="color:${this._textoSeg(this._col(g))}">${this._num(v, v >= 100 ? 0 : 1)}</span></div>`;
                                     }).join('')}
                                 </div>
-                                <div class="hb-bar-lbl">${m.slice(5)}/${m.slice(2, 4)}</div>
+                                <div class="hb-bar-lbl">${porDia ? escText(m.slice(8) + '/' + m.slice(5, 7)) : escText(m.slice(5) + '/' + m.slice(2, 4))}</div>
                             </div>`;
                         }).join('')}
                     </div>
@@ -1240,6 +1248,7 @@ App.registerModule('historico', {
                 </div>
             </div>`;
     },
+    setPedVista(v) { this._pedVista = v; this._pintar(); },
     setPedMetrica(m) { this._pedMetrica = m; this._pintar(); },
 
     _tablaPedidos(titulo, filas, campoFn) {

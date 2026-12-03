@@ -260,6 +260,7 @@ router.get('/api/historico/pedidos-ingresados', canView, async (req, res, next) 
             const r = await client.query(`
                 WITH base AS (
                     SELECT TO_CHAR(COALESCE(o.fecha_ingreso_sap, o.created_at), 'YYYY-MM') AS mes,
+                           TO_CHAR(COALESCE(o.fecha_ingreso_sap, o.created_at), 'YYYY-MM-DD') AS dia,
                            COALESCE(o.fecha_ingreso_sap, o.created_at)::date AS fecha,
                            o.pedido_sap_id AS pedido,
                            COALESCE(pc.grupo, 'Sin grupo') AS grupo,
@@ -289,7 +290,7 @@ router.get('/api/historico/pedidos-ingresados', canView, async (req, res, next) 
                     WHERE ($1::date IS NULL OR COALESCE(o.fecha_ingreso_sap, o.created_at)::date >= $1)
                       AND ($2::date IS NULL OR COALESCE(o.fecha_ingreso_sap, o.created_at)::date <= $2)
                 )
-                SELECT mes, pedido, grupo, vendedor, tipo, cliente,
+                SELECT mes, dia, pedido, grupo, vendedor, tipo, cliente,
                        SUM(unidades)::int AS unidades,
                        ROUND(SUM(kilos)::numeric, 1) AS kilos,
                        ROUND(SUM(m2)::numeric, 1) AS m2,
@@ -297,7 +298,7 @@ router.get('/api/historico/pedidos-ingresados', canView, async (req, res, next) 
                        ROUND(SUM(precio_unitario * unidades)::numeric, 0) AS valor,
                        SUM(ent_un)::int AS ent_un,
                        ROUND(SUM(ent_kg)::numeric, 1) AS ent_kg
-                FROM base GROUP BY 1, 2, 3, 4, 5, 6`, [desde, hasta]);
+                FROM base GROUP BY 1, 2, 3, 4, 5, 6, 7`, [desde, hasta]);
             const dias = await client.query(`
                 SELECT TO_CHAR(COALESCE(fecha_ingreso_sap, created_at), 'YYYY-MM') AS mes,
                        COUNT(DISTINCT COALESCE(fecha_ingreso_sap, created_at)::date) AS dias
