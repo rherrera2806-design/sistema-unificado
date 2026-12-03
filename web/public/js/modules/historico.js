@@ -15,6 +15,9 @@ App.registerModule('historico', {
     _pedF: { grupo: [], cliente: '', vendedor: '', tipo: '' },
     _pedMetrica: 'kilos',
     _pedVista: 'mes',
+    _rec: null,
+    _recF: { estado: [], motivo: '', resp: '', vendedor: '' },
+    _recMetrica: 'cantidad',
     _dias: 0,
     _meses: 0,
     _f: { desde: '2021-01-01', hasta: '', cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' },
@@ -53,6 +56,7 @@ App.registerModule('historico', {
                 <button class="hb-tab ${this._tab === 'comparativo' ? 'active' : ''}" data-tab="comparativo" onclick="App.modules.historico.tab('comparativo')">📈 Comparativo por Año</button>
                 <button class="hb-tab ${this._tab === 'reposiciones' ? 'active' : ''}" data-tab="reposiciones" onclick="App.modules.historico.tab('reposiciones')">⚠ Reposiciones Internas</button>
                 <button class="hb-tab ${this._tab === 'pedidos' ? 'active' : ''}" data-tab="pedidos" onclick="App.modules.historico.tab('pedidos')">🧾 KPI Pedidos Ingresados</button>
+                <button class="hb-tab ${this._tab === 'reclamos' ? 'active' : ''}" data-tab="reclamos" onclick="App.modules.historico.tab('reclamos')">🛎 Reclamos y Devoluciones</button>
             </div>
             <div class="hb-filtros" id="hbFiltros">
                 <div class="hb-filtros-head">
@@ -198,7 +202,21 @@ App.registerModule('historico', {
         document.querySelectorAll('.hb-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
         if (t === 'reposiciones' && !this._repos) { this._cargarRepos(); return; }
         if (t === 'pedidos' && !this._ped) { this._cargarPedidos(); return; }
+        if (t === 'reclamos' && !this._rec) { this._cargarReclamos(); return; }
         this._pintar();
+    },
+
+    async _cargarReclamos() {
+        const body = document.getElementById('hbBody');
+        if (body) body.innerHTML = '<div class="hb-loading">Cargando reclamos y devoluciones...</div>';
+        const q = new URLSearchParams({ desde: this._f.desde || '', hasta: this._f.hasta || '' }).toString();
+        try {
+            const r = await fetch('/api/historico/reclamos?' + q);
+            this._rec = await r.json();
+            this._pintar();
+        } catch (e) {
+            if (body) body.innerHTML = '<div class="hb-loading" style="color:#dc2626">Error: ' + escText(e.message) + '</div>';
+        }
     },
 
     async _cargarPedidos() {
@@ -285,7 +303,8 @@ App.registerModule('historico', {
         const extra = document.getElementById('hbExtra');
         if (extra && !this._skipExtra) {
             extra.innerHTML = (this._tab === 'reposiciones' && this._repos) ? this._repoExtraHtml()
-                : (this._tab === 'pedidos' && this._ped) ? this._pedExtraHtml() : '';
+                : (this._tab === 'pedidos' && this._ped) ? this._pedExtraHtml()
+                : (this._tab === 'reclamos' && this._rec) ? this._recExtraHtml() : '';
         }
         if (!filas.length && this._tab !== 'reposiciones') { body.innerHTML = '<div class="hb-loading">Sin datos con los filtros seleccionados</div>'; return; }
         if (this._tab === 'comparativo') { body.innerHTML = this._pintarComparativo(filas); return; }
@@ -297,6 +316,11 @@ App.registerModule('historico', {
         if (this._tab === 'pedidos') {
             if (!this._ped) { this._cargarPedidos(); return; }
             body.innerHTML = this._pintarPedidos();
+            return;
+        }
+        if (this._tab === 'reclamos') {
+            if (!this._rec) { this._cargarReclamos(); return; }
+            body.innerHTML = this._pintarReclamos();
             return;
         }
 
@@ -1311,6 +1335,225 @@ App.registerModule('historico', {
                     }).join('')}
                     <div class="hb-legend"><span class="hb-leg"><i style="background:#22c55e"></i>Entregado a bodega</span><span class="hb-leg"><i style="background:#8b5cf6"></i>Pendiente de entrega</span></div>
                 </div>
+            </div>`;
+    },
+
+    // ============================================================
+    // RECLAMOS Y DEVOLUCIONES (valorizados con costo_total + 4 unidades
+    // calculadas desde los items del reclamo)
+    // ============================================================
+    _recUnidades(r) {
+        // Las 4 unidades de las piezas reclamadas (los items ya traen kg y m2)
+        const un = { un: 0, m2: 0, kg: 0, ml: 0 };
+        let items = r.items;
+        if (typeof items === 'string') { try { items = JSON.parse(items); } catch (e) { items = []; } }
+        for (const it of (Array.isArray(items) ? items : [])) {
+            const cant = Number(it.cantidad) || 1;
+            un.un += cant;
+            un.m2 += Number(it.m2 || 0);
+            un.kg += Number(it.kg || 0);
+            un.ml += (2 * (Number(it.ancho || 0) + Number(it.alto || 0)) / 1000) * cant;
+        }
+        return un;
+    },
+    _recFiltradas() {
+        const datos = (this._rec && this._rec.detalle) || [];
+        const contiene = (v, f) => !f || String(v || '').toLowerCase().includes(String(f).toLowerCase());
+        return datos.filter(r => {
+            const anio = (r.mes || '').slice(0, 4);
+            const mes = Number((r.mes || '').slice(5, 7));
+            if (this._anios.length && !this._anios.includes(anio)) return false;
+            if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
+            if (!contiene(r.cliente, this._f.cliente)) return false;
+            if (!contiene(r.vendedor, this._f.vendedor)) return false;
+            if (!contiene(r.motivo, this._recF.motivo)) return false;
+            if (!contiene(r.responsable_falla, this._recF.resp)) return false;
+            if (this._recF.estado.length && !this._recF.estado.includes(this._normTxt(r.estado || ''))) return false;
+            return true;
+        });
+    },
+    setRecEstado(e) {
+        const i = this._recF.estado.indexOf(e);
+        if (i >= 0) this._recF.estado.splice(i, 1); else this._recF.estado.push(e);
+        this._pintar();
+    },
+    setRecF(campo, v) {
+        this._recF[campo] = v;
+        this._skipExtra = true;
+        this._pintar();
+        this._skipExtra = false;
+    },
+    setRecMetrica(m) { this._recMetrica = m; this._pintar(); },
+    _recExtraHtml() {
+        const datos = (this._rec && this._rec.detalle) || [];
+        const cuenta = {};
+        for (const r of datos) {
+            const k = this._normTxt(r.estado || '');
+            if (!k) continue;
+            cuenta[k] = cuenta[k] || { etiqueta: r.estado, n: 0 };
+            cuenta[k].n++;
+        }
+        const estCol = { pendiente: '#ef4444', 'en revision': '#f59e0b', 'en proceso': '#3b82f6', finalizado: '#22c55e', resuelto: '#22c55e', cerrado: '#22c55e' };
+        const estados = Object.entries(cuenta).sort((a, b) => b[1].n - a[1].n);
+        return `
+            <div class="hb-frow">
+                <span class="hb-flbl">Estado</span>
+                <div class="hb-chips">${estados.map(([k, v]) => `<button class="hb-chip ${this._recF.estado.includes(k) ? 'on' : ''}" onclick="App.modules.historico.setRecEstado('${k.replace(/'/g, "\\'")}')"><i class="hb-dot" style="background:${estCol[k] || '#94a3b8'}"></i>${escText(v.etiqueta)}</button>`).join('')}</div>
+            </div>
+            <div class="hb-frow selects">
+                <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar motivo..." value="${escText(this._recF.motivo)}" oninput="App.modules.historico.setRecF('motivo', this.value)"></div>
+                <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar responsable de falla..." value="${escText(this._recF.resp)}" oninput="App.modules.historico.setRecF('resp', this.value)"></div>
+            </div>`;
+    },
+
+    _pintarReclamos() {
+        const det = this._recFiltradas();
+        if (!det.length) return '<div class="hb-loading">Sin reclamos con los filtros seleccionados</div>';
+        const tot = { un: 0, m2: 0, kg: 0, ml: 0, costo: 0, cierres: 0, dias: 0, resueltos: 0 };
+        for (const r of det) {
+            const u = this._recUnidades(r);
+            tot.un += u.un; tot.m2 += u.m2; tot.kg += u.kg; tot.ml += u.ml;
+            tot.costo += Number(r.costo_total || 0);
+            if (r.dias_cierre != null) { tot.dias += Number(r.dias_cierre); tot.cierres++; }
+            if (/final|resuel|cerrad/i.test(String(r.estado || ''))) tot.resueltos++;
+        }
+        const pctRes = det.length ? (tot.resueltos / det.length) * 100 : 0;
+        const diasProm = tot.cierres ? tot.dias / tot.cierres : 0;
+        // comparacion contra el mismo periodo del anio anterior
+        const anioSel = this._anios.length ? [...this._anios].sort().slice(-1)[0]
+            : (det.map(r => (r.mes || '').slice(0, 4)).sort().slice(-1)[0] || '');
+        const prev = (this._anios.length <= 1) ? (this._rec.detalle || []).filter(r => {
+            if ((r.mes || '').slice(0, 4) !== String(Number(anioSel) - 1)) return false;
+            if (this._mesSel.length && !this._mesSel.includes(Number((r.mes || '').slice(5, 7)))) return false;
+            return true;
+        }).length : 0;
+        const varPct = prev > 0 ? ((det.length - prev) / prev) * 100 : null;
+        return `
+            <div class="hb-kpis" style="width:100%;flex-direction:row;flex-wrap:wrap;margin-bottom:12px">
+                <div class="hb-kpi c-rojo"><div class="ic">🛎</div><div>
+                    <div class="hb-kpi-lbl">Reclamos del periodo</div>
+                    <div class="hb-kpi-val">${this._num(det.length, 0)}${varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'down' : 'up') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''}</div>
+                    ${prev ? '<div class="hb-kpi-sub">Año pasado (mismo periodo): ' + this._num(prev, 0) + '</div>' : ''}
+                </div></div>
+                ${this._kpi('💰', 'Costo total ($)', this._num(tot.costo, 0), 'naranja')}
+                ${this._kpi('✅', '% Resueltos', this._num(pctRes, 1) + '%', 'verde')}
+                ${this._kpi('⏱', 'Días prom. de cierre', this._num(diasProm, 1), 'azul')}
+                ${this._kpi('📦', 'Piezas afectadas', this._num(tot.un, 0), 'morado')}
+            </div>
+            ${this._graficoRecMes(det)}
+            <div class="hb-bottom" style="grid-template-columns:1fr 1fr 1fr;margin-top:12px">
+                ${this._tablaRec('Por motivo', det, r => r.motivo || 'Sin motivo')}
+                ${this._tablaRec('Responsable de la falla', det, r => r.responsable_falla || 'Sin responsable')}
+                ${this._tablaRec('Top vendedores', det, r => r.vendedor || 'Sin vendedor')}
+            </div>
+            ${this._tablaRecDetalle(det)}`;
+    },
+
+    _graficoRecMes(det) {
+        const met = this._recMetrica;
+        const val = r => {
+            const u = this._recUnidades(r);
+            return met === 'costo' ? Number(r.costo_total || 0)
+                : met === 'unidades' ? u.un
+                : met === 'm2' ? u.m2
+                : met === 'kilos' ? u.kg
+                : met === 'ml' ? u.ml
+                : 1;
+        };
+        const etiqueta = { cantidad: 'N° reclamos', costo: 'Costo $', unidades: 'Un', m2: 'M²', kilos: 'Kilos', ml: 'ml' }[met];
+        const mapa = {};
+        for (const r of det) {
+            const k = r.mes || '';
+            mapa[k] = (mapa[k] || 0) + val(r);
+        }
+        const meses = Object.keys(mapa).sort();
+        const max = Math.max(...meses.map(m => mapa[m]), 1);
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head">
+                    <span class="hb-card-title">Reclamos por mes · ${etiqueta}</span>
+                    <div class="hb-chips">${[['cantidad', 'N° reclamos'], ['costo', 'Costo $'], ['unidades', 'Un'], ['m2', 'M²'], ['kilos', 'Kilos'], ['ml', 'ml']].map(([m, l]) => `<button class="hb-chip ${met === m ? 'on' : ''}" onclick="App.modules.historico.setRecMetrica('${m}')">${l}</button>`).join('')}</div>
+                </div>
+                <div class="hb-bars-wrap" style="padding:14px 16px"><div class="hb-bars" style="height:220px">
+                    ${meses.map(m => `<div class="hb-bar-col">
+                        <div class="hb-bar-total">${this._num(mapa[m], met === 'costo' || met === 'kilos' || met === 'm2' || met === 'ml' ? 0 : 0)}</div>
+                        <div class="hb-bar" style="height:${Math.max((mapa[m] / max) * 100, 2)}%;background:#ef4444" title="${escText(m)}: ${this._num(mapa[m], 1)} ${etiqueta}"></div>
+                        <div class="hb-bar-lbl">${escText(m.slice(5) + '/' + m.slice(2, 4))}</div>
+                    </div>`).join('')}
+                </div></div>
+            </div>`;
+    },
+
+    _tablaRec(titulo, det, campoFn) {
+        const met = this._recMetrica;
+        const etiqueta = { cantidad: 'N°', costo: 'Costo $', unidades: 'Un', m2: 'M²', kilos: 'Kilos', ml: 'ml' }[met];
+        const mapa = {};
+        const variantes = {};
+        for (const r of det) {
+            const crudo = String(campoFn(r) || 'Sin dato').trim() || 'Sin dato';
+            const k = this._normTxt(crudo);
+            if (!mapa[k]) { mapa[k] = { n: 0, costo: 0, un: 0, m2: 0, kg: 0, ml: 0 }; variantes[k] = {}; }
+            variantes[k][crudo] = (variantes[k][crudo] || 0) + 1;
+            const u = this._recUnidades(r);
+            mapa[k].n++;
+            mapa[k].costo += Number(r.costo_total || 0);
+            mapa[k].un += u.un; mapa[k].m2 += u.m2; mapa[k].kg += u.kg; mapa[k].ml += u.ml;
+        }
+        const val = d => met === 'costo' ? d.costo : met === 'unidades' ? d.un : met === 'm2' ? d.m2 : met === 'kilos' ? d.kg : met === 'ml' ? d.ml : d.n;
+        const filas = Object.keys(mapa).map(k => ({
+            etiqueta: Object.entries(variantes[k]).sort((a, b) => b[1] - a[1])[0][0],
+            n: mapa[k].n, v: val(mapa[k]), costo: mapa[k].costo
+        })).sort((a, b) => b.v - a.v);
+        const tot = { n: 0, v: 0, costo: 0 };
+        filas.forEach(f => { tot.n += f.n; tot.v += f.v; tot.costo += f.costo; });
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head">
+                    <span class="hb-card-title">${titulo}</span>
+                    <div class="hb-chips">${[['unidades', 'Un'], ['m2', 'M²'], ['kilos', 'Kilos'], ['ml', 'ml']].map(([m, l]) => `<button class="hb-chip ${met === m ? 'on' : ''}" onclick="App.modules.historico.setRecMetrica('${m}')">${l}</button>`).join('')}</div>
+                </div>
+                <div class="hb-table-wrap"><table class="hb-table">
+                    <thead><tr><th class="sticky">Nombre</th><th>N°</th><th>${etiqueta === 'N°' ? '—' : etiqueta}</th><th class="tot">Costo $</th></tr></thead>
+                    <tbody>
+                        ${filas.slice(0, 10).map(f => `<tr>
+                            <td class="sticky name" title="${escText(f.etiqueta)}">${escText(f.etiqueta)}</td>
+                            <td class="dim">${this._num(f.n, 0)}</td>
+                            <td><b>${this._num(f.v, 0)}</b></td>
+                            <td class="tot">${this._num(f.costo, 0)}</td>
+                        </tr>`).join('')}
+                        <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.n, 0)}</td><td>${this._num(tot.v, 0)}</td><td>${this._num(tot.costo, 0)}</td></tr>
+                    </tbody>
+                </table></div>
+            </div>`;
+    },
+
+    _tablaRecDetalle(det) {
+        const estCol = e => /final|resuel|cerrad/i.test(String(e || '')) ? 'background:#dcfce7;color:#15803d'
+            : /proceso/i.test(String(e || '')) ? 'background:#dbeafe;color:#1d4ed8'
+            : /revision/i.test(String(e || '')) ? 'background:#fef3c7;color:#b45309'
+            : 'background:#fee2e2;color:#b91c1c';
+        return `
+            <div class="hb-card" style="margin-top:12px">
+                <div class="hb-card-head"><span class="hb-card-title">Detalle de reclamos</span><span class="hb-sub2">${this._num(det.length)} reclamos</span></div>
+                <div class="hb-table-wrap"><table class="hb-table">
+                    <thead><tr><th class="sticky">N°</th><th>Fecha</th><th>Cliente</th><th>Orden</th><th>Motivo</th><th>Responsable</th><th>Estado</th><th>Un</th><th>Costo $</th></tr></thead>
+                    <tbody>
+                        ${det.map(r => {
+                            const u = this._recUnidades(r);
+                            return `<tr>
+                                <td class="sticky">${this._num(r.numero_reclamo, 0)}</td>
+                                <td>${escText((r.fecha || '').split('-').reverse().join('-'))}</td>
+                                <td style="text-align:left;font-weight:400" title="${escText(r.cliente || '')}">${escText((r.cliente || '').slice(0, 26))}</td>
+                                <td>${escText(r.numero_orden || '')}</td>
+                                <td style="text-align:left;font-weight:400">${escText(r.motivo || '')}</td>
+                                <td style="text-align:left;font-weight:400">${escText(r.responsable_falla || '')}</td>
+                                <td style="text-align:left"><span class="hb-dot" style="background:${estCol(r.estado).includes('dcfce7') ? '#22c55e' : estCol(r.estado).includes('dbeafe') ? '#3b82f6' : estCol(r.estado).includes('fef3c7') ? '#f59e0b' : '#ef4444'}"></span>${escText(r.estado || '')}</td>
+                                <td>${this._num(u.un, 0)}</td>
+                                <td class="tot"><b>${this._num(r.costo_total, 0)}</b></td>
+                            </tr>`;
+                        }).join('')}
+                    </tbody>
+                </table></div>
             </div>`;
     },
 

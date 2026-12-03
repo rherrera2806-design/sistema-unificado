@@ -317,4 +317,34 @@ router.get('/api/historico/pedidos-ingresados', canView, async (req, res, next) 
     } catch (e) { next(e); }
 });
 
+// ===== RECLAMOS Y DEVOLUCIONES (valorizados) =====
+// Cada reclamo trae sus items con las 4 unidades ya calculadas (kg, m2, ancho,
+// alto, cantidad) y su costo_total: el frontend arma KPIs, graficos y tablas.
+router.get('/api/historico/reclamos', canView, async (req, res, next) => {
+    try {
+        const desde = validarFechas(req.query.desde);
+        const hasta = validarFechas(req.query.hasta);
+        const r = await query(`
+            SELECT r.numero_reclamo,
+                   TO_CHAR(r.fecha_ingreso, 'YYYY-MM') AS mes,
+                   TO_CHAR(r.fecha_ingreso, 'YYYY-MM-DD') AS fecha,
+                   r.cliente, r.numero_orden, r.motivo, r.estado,
+                   r.responsable_falla, r.resolucion, r.costo_total, r.items,
+                   COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
+                   CASE WHEN r.fecha_fin IS NOT NULL
+                        THEN ROUND(EXTRACT(EPOCH FROM (r.fecha_fin - r.fecha_ingreso)) / 86400.0, 2) END AS dias_cierre
+            FROM reclamos_devoluciones r
+            LEFT JOIN LATERAL (
+                SELECT o2.vendedor FROM produccion_ordenes o2
+                WHERE o2.pedido_sap_id = r.numero_orden AND COALESCE(NULLIF(TRIM(o2.vendedor), ''), '') <> ''
+                LIMIT 1
+            ) o ON TRUE
+            LEFT JOIN pedidos ped ON ped.numero_pedido = r.numero_orden
+            WHERE ($1::date IS NULL OR r.fecha_ingreso::date >= $1)
+              AND ($2::date IS NULL OR r.fecha_ingreso::date <= $2)
+            ORDER BY r.fecha_ingreso DESC`, [desde, hasta]);
+        res.json({ detalle: r.rows });
+    } catch (e) { next(e); }
+});
+
 module.exports = router;
