@@ -306,7 +306,9 @@ App.registerModule('prod_codigos', {
     async _populateGrupoFamilia(selectedGrupo, selectedFamilia) {
         let capGrupos = [];
         try {
-            const res = await fetch('/api/produccion/capacidad-grupo');
+            // /all: incluye los grupos INACTIVOS (ej: Servicios) - un codigo puede
+            // pertenecer a un grupo inactivo y debe poder clasificarse igual
+            const res = await fetch('/api/produccion/capacidad-grupo/all');
             capGrupos = await res.json();
         } catch (e) { /* el modal funciona sin colores */ }
         const grupos = capGrupos.map(g => g.grupo).sort();

@@ -1292,7 +1292,8 @@ async function faseDatos({ q, safe }) {
         { grupo: 'Laminado', capacidad: 2400, color: '#1e293b' },
         { grupo: 'Laminado VM', capacidad: 1500, color: '#f97316' },
         { grupo: 'Servicios', capacidad: 1500, color: '#fde047' },
-        { grupo: 'Termopanel', capacidad: 1600, color: '#1e3a8a' }
+        { grupo: 'Termopanel', capacidad: 1600, color: '#1e3a8a' },
+        { grupo: 'Materia prima', capacidad: 0, color: '#94a3b8' }
     ];
     for (const c of capacidadesSeed) {
         await q('INSERT INTO produccion_capacidad_grupo (grupo, capacidad_kg_dia, color) VALUES ($1, $2, $3) ON CONFLICT (grupo) DO NOTHING', [c.grupo, c.capacidad, c.color]);
