@@ -178,21 +178,36 @@ const importarPrecios = async (rows) => {
     let importados = 0;
     let actualizados = 0;
 
-    for (const v of validas) {
-        // UPSERT: misma OV + item → actualiza, no duplica.
+    // Dedupe por pedido+item: si el Excel trae la misma clave varias veces, la
+    // ULTIMA fila gana (mismo efecto que el upsert secuencial, sin errores de
+    // 'cannot affect row a second time' dentro de un lote).
+    const porClave = new Map();
+    for (const v of validas) porClave.set(v.pedido + '|' + v.item, v);
+    const unicas = [...porClave.values()];
+
+    // UPSERT por LOTES de 500 (antes era 1 query POR FILA: con 358k precios
+    // tardaba una eternidad y el proxy cortaba la conexion sin guardar nada).
+    const TAM = 500;
+    for (let i = 0; i < unicas.length; i += TAM) {
+        const lote = unicas.slice(i, i + TAM);
+        const params = [];
+        const values = lote.map(v => {
+            params.push(v.pedido, v.item, v.precio, v.cantidad, v.cliente);
+            return `($${params.length - 4}, $${params.length - 3}, $${params.length - 2}, $${params.length - 1}, $${params.length}, NOW())`;
+        }).join(',');
         const result = await query(
             `INSERT INTO sap_precios (pedido_sap_id, item_numero, precio_unitario, cantidad, cliente, created_at)
-             VALUES ($1, $2, $3, $4, $5, NOW())
+             VALUES ${values}
              ON CONFLICT (pedido_sap_id, item_numero)
              DO UPDATE SET precio_unitario = EXCLUDED.precio_unitario,
                             cantidad = COALESCE(EXCLUDED.cantidad, sap_precios.cantidad),
                             cliente = CASE WHEN EXCLUDED.cliente <> '' THEN EXCLUDED.cliente ELSE sap_precios.cliente END,
                             created_at = NOW()
-             RETURNING (xmax = 0) as es_nuevo`,
-            [v.pedido, v.item, v.precio, v.cantidad, v.cliente]
-        );
-        if (result.rows[0] && result.rows[0].es_nuevo) importados++;
-        else actualizados++;
+             RETURNING (xmax = 0) as es_nuevo`, params);
+        for (const r of result.rows) {
+            if (r.es_nuevo) importados++;
+            else actualizados++;
+        }
     }
 
     return { importados, actualizados, ignoradas: errores.length, errores, total: rows.length };

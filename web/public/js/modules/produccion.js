@@ -1069,22 +1069,35 @@ App.registerModule('produccion', {
         if (!data || !data.length) return;
         const btn = document.getElementById('prodPreciosBtn');
         const original = btn.textContent;
-        btn.textContent = 'Guardando...';
         btn.disabled = true;
+        const user = JSON.parse(localStorage.getItem('unified_user') || '{}');
+        const headers = { 'Content-Type': 'application/json', 'X-User-Permisos': (user.permisos || []).join(','), 'X-User-Email': user.email || '' };
+        // Envio por BLOQUES con progreso: con cientos de miles de precios un solo
+        // request se pasaba del tiempo limite y el boton quedaba 'Guardando...'
+        // eterno sin guardar nada.
+        const BLOQUE = 20000;
+        const total = { importados: 0, actualizados: 0, ignoradas: 0, errores: [], total: data.length };
         try {
-            const user = JSON.parse(localStorage.getItem('unified_user') || '{}');
-            const res = await fetch('/api/produccion/precios-sap/importar', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-User-Permisos': (user.permisos || []).join(','), 'X-User-Email': user.email || '' },
-                body: JSON.stringify({ rows: data, file_name: this.selectedPreciosFile ? this.selectedPreciosFile.name : 'excel' })
-            });
-            const result = await res.json();
-            if (res.ok) {
-                this.showPreciosResult(result);
-                this.hidePreciosModal();
-            } else {
-                App.showAlert(result.error || 'Error al importar precios', 'danger');
+            for (let i = 0; i < data.length; i += BLOQUE) {
+                const bloque = data.slice(i, i + BLOQUE);
+                const hasta = Math.min(i + BLOQUE, data.length);
+                btn.textContent = 'Guardando ' + this._fmt(hasta) + ' / ' + this._fmt(data.length) + ' (' + Math.round(hasta / data.length * 100) + '%)';
+                const res = await fetch('/api/produccion/precios-sap/importar', {
+                    method: 'POST', headers,
+                    body: JSON.stringify({ rows: bloque, file_name: this.selectedPreciosFile ? this.selectedPreciosFile.name : 'excel' })
+                });
+                const result = await res.json();
+                if (!res.ok) throw new Error(result.error || 'Error al importar precios');
+                total.importados += Number(result.importados || 0);
+                total.actualizados += Number(result.actualizados || 0);
+                total.ignoradas += Number(result.ignoradas || 0);
+                if (result.errores && result.errores.length) {
+                    for (const e of result.errores) total.errores.push({ fila: i + Number(e.fila || 0), pedido: e.pedido, error: e.error });
+                }
             }
+            this.showPreciosResult(total);
+            this.hidePreciosModal();
+            App.showAlert('Precios guardados: ' + this._fmt(total.importados) + ' nuevos y ' + this._fmt(total.actualizados) + ' actualizados', 'success');
         } catch (e) { App.showAlert('Error: ' + e.message, 'danger'); }
         btn.textContent = original;
         btn.disabled = false;
