@@ -1374,10 +1374,10 @@ App.registerModule('historico', {
             un.m2 += Number(it.m2 || 0);
             un.kg += Number(it.kg || 0);
             un.ml += (2 * (Number(it.ancho || 0) + Number(it.alto || 0)) / 1000) * cant;
-            const vu = Number(it.valor_unitario);
-            un.costo += (Number.isFinite(vu) ? vu : 0) * (cant !== 0 ? cant : 1);
         }
-        if (!un.costo) un.costo = Number(r.costo_total || 0);
+        // COSTO: SIEMPRE valorizado desde el Excel de precios SAP importado
+        // (sap_precios: pedido + item + valor unitario) - nunca de datos capturados
+        un.costo = Number(r.valor || 0);
         return un;
     },
     _recFiltradas() {
