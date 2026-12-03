@@ -1464,6 +1464,7 @@ App.registerModule('historico', {
                 ${this._tablaRec('Por motivo', det, r => r.motivo || 'Sin motivo')}
                 ${this._tablaRec('Responsable de la falla', det, r => r.responsable_falla || 'Sin responsable')}
                 ${this._tablaRec('Top vendedores', det, r => r.vendedor || 'Sin vendedor')}
+                ${this._tablaRec('Top clientes', det, r => r.cliente || 'Sin cliente')}
             </div>
             ${this._tablaRecDetalle(det)}`;
     },
@@ -1739,7 +1740,7 @@ App.registerModule('historico', {
             <div class="hb-card" style="margin-top:12px">
                 <div class="hb-card-head"><span class="hb-card-title">Detalle de reclamos</span><span class="hb-sub2">${this._num(det.length)} reclamos</span></div>
                 <div class="hb-table-wrap"><table class="hb-table">
-                    <thead><tr><th class="sticky">N°</th><th>Fecha</th><th>Cliente</th><th>Orden</th><th>Motivo</th><th>Responsable</th><th>Estado</th><th>Un</th><th>Costo $</th></tr></thead>
+                    <thead><tr><th class="sticky">N°</th><th style="text-align:left">Fecha</th><th style="text-align:left">Cliente</th><th>Orden</th><th style="text-align:left">Motivo</th><th style="text-align:left">Responsable</th><th style="text-align:left">Estado</th><th>Un</th><th>Costo $</th></tr></thead>
                     <tbody>
                         ${det.map(r => {
                             const u = this._recUnidades(r);
