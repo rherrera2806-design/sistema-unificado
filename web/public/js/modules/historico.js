@@ -878,27 +878,31 @@ App.registerModule('historico', {
         const mapa = {};
         for (const r of det) {
             const k = campoFn(r) || 'Sin dato';
-            if (!mapa[k]) mapa[k] = { cantidad: 0, kilos: 0, valor: 0 };
+            if (!mapa[k]) mapa[k] = { cantidad: 0, kilos: 0, m2: 0, ml: 0, valor: 0 };
             mapa[k].cantidad += Number(r.cantidad || 0);
             mapa[k].kilos += (Number(r.kilos_merma) || 0);
+            mapa[k].m2 += (Number(r.m2_mermados) || 0);
+            mapa[k].ml += (Number(r.ml_merma) || 0);
             mapa[k].valor += r.valor != null ? Number(r.valor || 0) : 0;
         }
         const filas = Object.entries(mapa).sort((a, b) => b[1].valor - a[1].valor || b[1].kilos - a[1].kilos);
-        const tot = { cantidad: 0, kilos: 0, valor: 0 };
-        filas.forEach(([, v]) => { tot.cantidad += v.cantidad; tot.kilos += v.kilos; tot.valor += v.valor; });
+        const tot = { cantidad: 0, kilos: 0, m2: 0, ml: 0, valor: 0 };
+        filas.forEach(([, v]) => { tot.cantidad += v.cantidad; tot.kilos += v.kilos; tot.m2 += v.m2; tot.ml += v.ml; tot.valor += v.valor; });
         return `
             <div class="hb-card">
-                <div class="hb-card-head"><span class="hb-card-title">${titulo}</span><span class="hb-sub2">cant. · kilos · valor</span></div>
+                <div class="hb-card-head"><span class="hb-card-title">${titulo}</span><span class="hb-sub2">las 4 unidades · valor</span></div>
                 <div class="hb-table-wrap"><table class="hb-table">
-                    <thead><tr><th class="sticky">${titulo.split(' ')[0]}</th><th>Cantidad</th><th>Kilos</th><th>Valor $</th></tr></thead>
+                    <thead><tr><th class="sticky">${titulo.split(' ')[0]}</th><th>Un</th><th>M²</th><th>Kilos</th><th>ml</th><th>Valor $</th></tr></thead>
                     <tbody>
                         ${filas.map(([k, v]) => `<tr>
                             <td class="sticky name">${conColores ? `<i class="hb-dot" style="background:${this._col(k)}"></i>` : ''}${escText(k)}</td>
                             <td>${this._num(v.cantidad, 0)}</td>
+                            <td>${this._num(v.m2, 0)}</td>
                             <td><b>${this._num(v.kilos, 0)}</b></td>
+                            <td>${this._num(v.ml, 0)}</td>
                             <td class="${v.valor ? '' : 'dim'}">${v.valor ? this._num(v.valor, 0) : 's/precio'}</td>
                         </tr>`).join('')}
-                        <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.cantidad, 0)}</td><td>${this._num(tot.kilos, 0)}</td><td>${this._num(tot.valor, 0)}</td></tr>
+                        <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.cantidad, 0)}</td><td>${this._num(tot.m2, 0)}</td><td>${this._num(tot.kilos, 0)}</td><td>${this._num(tot.ml, 0)}</td><td>${this._num(tot.valor, 0)}</td></tr>
                     </tbody>
                 </table></div>
             </div>`;
