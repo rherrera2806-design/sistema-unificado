@@ -63,6 +63,7 @@ App.registerModule('historico', {
                     ${this._comboHtml('vendedor', 'Buscar vendedor...')}
                     ${this._comboHtml('entrega', 'Buscar tipo entrega...')}
                 </div>
+                <div id="hbExtra"></div>
             </div>
             <div id="hbBody"><div class="hb-loading">Cargando histórico...</div></div>`;
         await this.cargar();
@@ -260,7 +261,11 @@ App.registerModule('historico', {
         const body = document.getElementById('hbBody');
         if (!body) return;
         const filas = this._filtradas();
-        if (!filas.length) { body.innerHTML = '<div class="hb-loading">Sin datos con los filtros seleccionados</div>'; return; }
+        // Los filtros propios de la pestana Reposiciones se pintan DENTRO del
+        // panel de filtros (antes quedaban colgando debajo como un bloque suelto)
+        const extra = document.getElementById('hbExtra');
+        if (extra && !this._skipExtra) extra.innerHTML = (this._tab === 'reposiciones' && this._repos) ? this._repoExtraHtml() : '';
+        if (!filas.length && this._tab !== 'reposiciones') { body.innerHTML = '<div class="hb-loading">Sin datos con los filtros seleccionados</div>'; return; }
         if (this._tab === 'comparativo') { body.innerHTML = this._pintarComparativo(filas); return; }
         if (this._tab === 'reposiciones') {
             if (!this._repos) { this._cargarRepos(); return; }
@@ -795,8 +800,31 @@ App.registerModule('historico', {
         if (i >= 0) this._repoF.est.splice(i, 1); else this._repoF.est.push(e);
         this._pintar();
     },
-    setRepoF(campo, v) { this._repoF[campo] = v; this._pintar(); },
+    setRepoF(campo, v) {
+        this._repoF[campo] = v;
+        // No repintar los propios buscadores (el input mantendria el foco)
+        this._skipExtra = true;
+        this._pintar();
+        this._skipExtra = false;
+    },
     setRepoMetrica(m) { this._repoMetrica = m; this._pintar(); },
+
+    _repoExtraHtml() {
+        const det = (this._repos && this._repos.detalle) || [];
+        // Estaciones ordenadas por frecuencia (las mas productivas primero)
+        const cuenta = {};
+        for (const r of det) cuenta[r.estacion || ''] = (cuenta[r.estacion || ''] || 0) + 1;
+        const estaciones = Object.keys(cuenta).filter(Boolean).sort((a, b) => cuenta[b] - cuenta[a]);
+        return `
+            <div class="hb-frow">
+                <span class="hb-flbl">Estación</span>
+                <div class="hb-chips">${estaciones.map(e => `<button class="hb-chip ${this._repoF.est.includes(e) ? 'on' : ''}" onclick="App.modules.historico.setRepoEst('${String(e).replace(/'/g, "\\'")}')">${escText(e)}</button>`).join('')}</div>
+            </div>
+            <div class="hb-frow selects">
+                <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar causa..." value="${escText(this._repoF.causa)}" oninput="App.modules.historico.setRepoF('causa', this.value)"></div>
+                <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar responsable..." value="${escText(this._repoF.resp)}" oninput="App.modules.historico.setRepoF('resp', this.value)"></div>
+            </div>`;
+    },
 
     _pintarReposiciones(filasKpi) {
         const det = this._repoFiltradas();
@@ -806,25 +834,11 @@ App.registerModule('historico', {
         const valorizado = det.filter(r => r.valor != null);
         const valorTotal = valorizado.reduce((s, r) => s + Number(r.valor || 0), 0);
         const pctMerma = kgFab > 0 && kgMerReal > 0 ? (kgMerReal / kgFab) * 100 : null;
-        const estaciones = [...new Set(det.map(r => r.estacion).filter(Boolean))].sort();
         return `
-            <div class="hb-filtros" style="margin-bottom:12px">
-                <div class="hb-frow">
-                    <span class="hb-flbl">Estación</span>
-                    <div class="hb-chips">${estaciones.map(e => `<button class="hb-chip ${this._repoF.est.includes(e) ? 'on' : ''}" onclick="App.modules.historico.setRepoEst('${String(e).replace(/'/g, "\\'")}')">${escText(e)}</button>`).join('')}</div>
-                </div>
-                <div class="hb-frow selects">
-                    <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar causa..." value="${escText(this._repoF.causa)}" oninput="App.modules.historico.setRepoF('causa', this.value)"></div>
-                    <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar responsable..." value="${escText(this._repoF.resp)}" oninput="App.modules.historico.setRepoF('resp', this.value)"></div>
-                </div>
-            </div>
             <div class="hb-kpis" style="width:100%;flex-direction:row;flex-wrap:wrap;margin-bottom:12px">
                 ${this._kpi('🏭', 'Kg fabricados', this._num(kgFab, 0))}
                 ${this._kpi('⚠', 'Kg mermados', this._num(kgMerReal, 0))}
-                <div class="hb-kpi" style="flex:1.2"><div class="hb-kpi-icon">📉</div><div>
-                    <div class="hb-kpi-lbl">% de Merma sobre fabricado</div>
-                    <div class="hb-kpi-val" style="font-size:28px;color:#d97706">${pctMerma != null ? this._num(pctMerma, 2) + '%' : '-'}</div>
-                </div></div>
+                ${this._kpi('📉', '% de Merma', pctMerma != null ? this._num(pctMerma, 2) + '%' : '-')}
                 ${this._kpi('💰', 'Valor mermado ($)', this._num(valorTotal, 0))}
             </div>
             <div class="hb-grid" style="align-items:flex-start">
