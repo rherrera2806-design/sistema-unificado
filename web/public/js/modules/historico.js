@@ -27,6 +27,10 @@ App.registerModule('historico', {
     // chips ano/mes y buscadores (lo filtrado en Fabricado NO debe filtrar el
     // Comparativo por Ano). El rango de fechas es global (dispara la carga).
     _fPorTab: {},
+    // ANO EN CURSO automatico: al abrir cada pestana (y al pulsar 'Anular toda
+    // la seleccion') la vista arranca filtrada al ano actual, sin que el
+    // usuario tenga que pinchar el chip. 'Comparativo por Ano' va con todos.
+    _aniosAuto: {},
     _metrica: 'kilos',
     _listas: { clientes: [], familias: [], grupos: [], vendedores: [], entregas: [] },
     _coloresGrupo: {},
@@ -85,9 +89,12 @@ App.registerModule('historico', {
 
     limpiar() {
         this._f = { desde: this._f.desde, hasta: this._f.hasta, cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' };
-        this._anios = [];
+        // 'Anular toda la seleccion' = volver al estado inicial: el ANO EN CURSO
+        // marcado (no vacio), consistente con la apertura de cada pestana.
+        this._anios = [this._anioDefault()];
         this._mesSel = [];
         this._fPorTab = {};
+        this._aniosAuto = {};
         this.render();
     },
 
@@ -139,6 +146,7 @@ App.registerModule('historico', {
             this._porMP = this._mpDeco(datos.por_mp);
             this._coloresGrupo = {};
             for (const k of Object.keys(datos.colores || {})) this._coloresGrupo[k.trim().toLowerCase()] = datos.colores[k];
+            this._autoAnioInicial();
             this._pintarFiltros();
             // Si la pestana activa tiene datos propios, recargarla con el nuevo rango
             if (this._tab === 'general') { await this._cargarGeneral(); return; }
@@ -218,6 +226,7 @@ App.registerModule('historico', {
             this._guardarFiltros();
             this._tab = t;
             this._restaurarFiltros();
+            this._autoAnioInicial();
             this._pintarFiltros();
         }
         document.querySelectorAll('.hb-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
@@ -229,6 +238,24 @@ App.registerModule('historico', {
     },
 
     // ---------- Filtros por pestana (ano/mes/buscadores) ----------
+    // ANO EN CURSO por defecto: al abrir una pestana (y al 'Anular toda la
+    // seleccion') la vista arranca filtrada al ano actual; el usuario puede
+    // quitarlo con los chips. 'Comparativo por Ano' queda en TODOS los anos
+    // (su gracia es compararlos).
+    _anioDefault() {
+        const anios = [...new Set(this._filas.map(f => (f.mes || '').slice(0, 4)))].filter(Boolean).sort();
+        const actual = String(new Date().getFullYear());
+        return anios.includes(actual) ? actual : (anios[anios.length - 1] || actual);
+    },
+    // El ANO EN CURSO viene marcado por defecto (chip visible) al abrir una
+    // pestana sin seleccion guardada. 'Comparativo por Ano' va con todos.
+    _autoAnioInicial() {
+        if (this._tab === 'comparativo') return;
+        if (this._aniosAuto[this._tab]) return;
+        if (this._fPorTab[this._tab] && this._fPorTab[this._tab].anios) return;
+        this._aniosAuto[this._tab] = true;
+        if (!this._anios.length) this._anios = [this._anioDefault()];
+    },
     _guardarFiltros() {
         this._fPorTab[this._tab] = {
             cliente: this._f.cliente, familia: this._f.familia, grupo: this._f.grupo,
@@ -751,7 +778,7 @@ App.registerModule('historico', {
             return contiene(r.cliente, this._f.cliente) && contiene(r.familia, this._f.familia)
                 && contiene(r.grupo, this._f.grupo) && contiene(r.vendedor, this._f.vendedor);
         });
-        const mer = ((this._repos && this._repos.det) || []).filter(r => {
+        const mer = ((this._repos && this._repos.detalle) || []).filter(r => {
             if (!enAnioMes(r.fecha)) return false;
             return this._txtOk(r);
         });
@@ -887,7 +914,9 @@ App.registerModule('historico', {
         for (const f of ped) pedMes[f.mes] = (pedMes[f.mes] || 0) + Number(f.kilos || 0) / 1000;
         const meses = [...new Set([...Object.keys(fabMes), ...Object.keys(pedMes)])].sort();
         if (!meses.length) return '';
-        const W = 980, H = 320, padL = 52, padR = 24, padT = 26, padB = 42;
+        // Alto controlado: viewBox ancho y plano para que el grafico no domine
+        // la pantalla (antes 980x320 estirado a todo el ancho quedaba gigante)
+        const W = 1700, H = 250, padL = 60, padR = 30, padT = 24, padB = 38;
         const maxV = Math.max(...meses.map(m => Math.max(fabMes[m] || 0, pedMes[m] || 0)), 1);
         const px = i => padL + (meses.length > 1 ? (i / (meses.length - 1)) * (W - padL - padR) : (W - padL - padR) / 2);
         const py = v => padT + (1 - v / maxV) * (H - padT - padB);
