@@ -65,22 +65,11 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
     try {
         const desde = validarFechas(req.query.desde);
         const hasta = validarFechas(req.query.hasta);
-        const filtros = [];
+        // Solo FECHAS: los filtros de texto (cliente/familia/grupo/vendedor/entrega)
+        // ya no se aplican aqui porque cada pestana del Power BI tiene SUS PROPIOS
+        // filtros y comparten los datos; el frontend filtra por 'contiene' sobre las
+        // filas agregadas (mismo resultado: la agregacion es por esas mismas dims).
         const params = [desde, hasta];
-        const addFiltro = (campo, valor) => {
-            if (valor && String(valor).trim()) {
-                params.push(String(valor).trim());
-                // Comparacion SIN distinguir mayusculas/espacios: "Carla Zuñiga"
-                // debe encontrar tambien "CARLA ZUÑIGA" y "Carla  Zuñiga "
-                filtros.push(`LOWER(TRIM(${campo})) = LOWER(TRIM($${params.length}))`);
-            }
-        };
-        addFiltro('cliente', req.query.cliente);
-        addFiltro('familia', req.query.familia);
-        addFiltro('grupo', req.query.grupo);
-        addFiltro('vendedor', req.query.vendedor);
-        addFiltro('entrega', req.query.entrega);
-        const where = filtros.length ? ' WHERE ' + filtros.join(' AND ') : '';
         // Conexion DEDICADA con work_mem amplio: la consulta mueve ~200k entregas
         // contra ~188k ordenes y sin memoria Postgres hace spilling a disco
         // (ese era el cuello de botella de la carga). Se hacen 2 queries (antes 3):
@@ -100,7 +89,7 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
                        ROUND(SUM(m2)::numeric, 2) AS m2,
                        ROUND(SUM(ml)::numeric, 2) AS ml,
                        ROUND(SUM(valor)::numeric, 0) AS valor
-                FROM base${where}
+                FROM base
                 GROUP BY 1, 2, 3, 4, 5, 6, 7
             ) b JOIN dias d ON d.mes = b.mes`, params);
             // CONSUMO DE MATERIA PRIMA (receta BOM): cada entrega se descompone en
@@ -114,6 +103,7 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
                            COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
                            COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
                            COALESCE(pc.familia, 'Sin familia') AS familia,
+                           COALESCE(fp.nombre_familia, 'Sin familia') AS familia_padre,
                            COALESCE(pc.grupo, 'Sin grupo') AS grupo,
                            COALESCE(NULLIF(TRIM(ped.ruta), ''), NULLIF(TRIM(o.tipo_entrega), ''), 'Sin dato') AS entrega,
                            o.codigo_producto AS codigo_producto
@@ -124,10 +114,16 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
                         SELECT pc2.familia, pc2.grupo FROM produccion_codigos pc2
                         WHERE pc2.codigo = o.codigo_producto LIMIT 1
                     ) pc ON TRUE
+                    LEFT JOIN LATERAL (
+                        SELECT f2.nombre_familia FROM familia_subfamilias fs2
+                        JOIN familias_producto f2 ON f2.id = fs2.familia_id
+                        WHERE LOWER(TRIM(fs2.nombre)) = LOWER(TRIM(pc.familia)) LIMIT 1
+                    ) fp ON TRUE
                     WHERE ($1::date IS NULL OR t.fecha >= $1) AND ($2::date IS NULL OR t.fecha <= $2)
                 )
                 SELECT TO_CHAR(fecha, 'YYYY-MM') AS mes, mp.codigo_mp AS mp, mp.nombre AS mp_nombre,
                        mp.espesor_mm AS espesor,
+                       b.cliente, b.vendedor, b.entrega, b.familia, b.familia_padre, b.grupo,
                        SUM(b.unidades)::int AS unidades,
                        ROUND(SUM(b.m2)::numeric, 2) AS m2,
                        ROUND(SUM(b.m2 * mp.espesor_mm * COALESCE(rb.cantidad, 1) * 2.5)::numeric, 2) AS kilos,
@@ -135,8 +131,7 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
                 FROM base b
                 JOIN recetas_bom rb ON LOWER(TRIM(rb.codigo_sap_padre)) = LOWER(TRIM(b.codigo_producto))
                 JOIN materias_primas mp ON mp.id = rb.materia_prima_id
-                ${where}
-                GROUP BY 1, 2, 3, 4`, params);
+                GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`, params);
             await client.query('COMMIT');
             // Colores de los grupos: los DEFINIDOS en Configuracion > Grupos
             // (produccion_capacidad_grupo.color) para que el dashboard use exactamente
@@ -144,7 +139,24 @@ router.get('/api/historico/dashboard', canView, async (req, res, next) => {
             const colRes = await query('SELECT grupo, color FROM produccion_capacidad_grupo');
             const colores = {};
             for (const g of colRes.rows) if (g.color) colores[g.grupo] = g.color;
-            res.json({ filas: r.rows, por_mp: mpRows.rows, colores });
+            // por_mp viaja COMPRIMIDO por diccionario: con las dims para filtrar por
+            // pestana son 41k filas = 11.8MB crudos; como indices + diccionarios ~2MB.
+            // El frontend lo expande una sola vez al cargar (_mpDeco).
+            const strCols = ['mes', 'mp', 'mp_nombre', 'cliente', 'vendedor', 'entrega', 'familia', 'familia_padre', 'grupo'];
+            const dict = {}; const maps = {};
+            for (const c of strCols) { dict[c] = []; maps[c] = new Map(); }
+            const mpCod = mpRows.rows.map(r => {
+                const arr = [];
+                for (const c of strCols) {
+                    const v = String(r[c] == null ? '' : r[c]);
+                    let i = maps[c].get(v);
+                    if (i === undefined) { i = dict[c].length; dict[c].push(v); maps[c].set(v, i); }
+                    arr.push(i);
+                }
+                arr.push(Number(r.espesor || 0), Number(r.unidades || 0), Number(r.m2 || 0), Number(r.kilos || 0), Number(r.ml || 0));
+                return arr;
+            });
+            res.json({ filas: r.rows, por_mp: { dict, strCols, rows: mpCod }, colores });
         } catch (e) {
             await client.query('ROLLBACK').catch(() => {});
             throw e;

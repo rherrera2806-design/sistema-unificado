@@ -23,6 +23,10 @@ App.registerModule('historico', {
     _f: { desde: '2021-01-01', hasta: '', cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' },
     _anios: [],
     _mesSel: [],
+    // FILTROS INDEPENDIENTES POR PESTANA: cada pestana recuerda SU seleccion de
+    // chips ano/mes y buscadores (lo filtrado en Fabricado NO debe filtrar el
+    // Comparativo por Ano). El rango de fechas es global (dispara la carga).
+    _fPorTab: {},
     _metrica: 'kilos',
     _listas: { clientes: [], familias: [], grupos: [], vendedores: [], entregas: [] },
     _coloresGrupo: {},
@@ -82,17 +86,17 @@ App.registerModule('historico', {
         this._f = { desde: this._f.desde, hasta: this._f.hasta, cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' };
         this._anios = [];
         this._mesSel = [];
+        this._fPorTab = {};
         this.render();
     },
 
     async cargar() {
         this._f.desde = (document.getElementById('hbDesde') || {}).value || '';
         this._f.hasta = (document.getElementById('hbHasta') || {}).value || '';
-        const q = new URLSearchParams({
-            desde: this._f.desde, hasta: this._f.hasta,
-            cliente: this._f.cliente, familia: this._f.familia, grupo: this._f.grupo,
-            vendedor: this._f.vendedor, entrega: this._f.entrega
-        }).toString();
+        // Solo FECHAS: los filtros de texto son por pestana y se aplican en el
+        // cliente (contiene) - el backend devuelve todo el rango para todas las
+        // pestanas y cada una filtra con SU seleccion.
+        const q = new URLSearchParams({ desde: this._f.desde, hasta: this._f.hasta }).toString();
         // Al cambiar el rango de fechas TODAS las pestanas deben recargarse
         // (antes solo se actualizaba KPI Fabricado y las otras mostraban el
         // rango viejo: los filtros de fecha 'no funcionaban')
@@ -131,7 +135,7 @@ App.registerModule('historico', {
                 grupo: norm('grupo', f.grupo), vendedor: norm('vendedor', f.vendedor),
                 entrega: norm('entrega', f.entrega)
             }));
-            this._porMP = datos.por_mp || [];
+            this._porMP = this._mpDeco(datos.por_mp);
             this._coloresGrupo = {};
             for (const k of Object.keys(datos.colores || {})) this._coloresGrupo[k.trim().toLowerCase()] = datos.colores[k];
             this._pintarFiltros();
@@ -208,12 +212,41 @@ App.registerModule('historico', {
         this._pintar();
     },
     tab(t) {
-        this._tab = t;
+        if (t !== this._tab) {
+            this._guardarFiltros();
+            this._tab = t;
+            this._restaurarFiltros();
+            this._pintarFiltros();
+        }
         document.querySelectorAll('.hb-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
         if (t === 'reposiciones' && !this._repos) { this._cargarRepos(); return; }
         if (t === 'pedidos' && !this._ped) { this._cargarPedidos(); return; }
         if (t === 'reclamos' && !this._rec) { this._cargarReclamos(); return; }
         this._pintar();
+    },
+
+    // ---------- Filtros por pestana (ano/mes/buscadores) ----------
+    _guardarFiltros() {
+        this._fPorTab[this._tab] = {
+            cliente: this._f.cliente, familia: this._f.familia, grupo: this._f.grupo,
+            vendedor: this._f.vendedor, entrega: this._f.entrega,
+            anios: this._anios.slice(), mesSel: this._mesSel.slice()
+        };
+    },
+    _restaurarFiltros() {
+        const g = this._fPorTab[this._tab] || {};
+        this._f.cliente = g.cliente || '';
+        this._f.familia = g.familia || '';
+        this._f.grupo = g.grupo || '';
+        this._f.vendedor = g.vendedor || '';
+        this._f.entrega = g.entrega || '';
+        this._anios = (g.anios || []).slice();
+        this._mesSel = (g.mesSel || []).slice();
+        // Reflejar los valores en los buscadores del panel
+        for (const c of ['cliente', 'familia', 'grupo', 'vendedor', 'entrega']) {
+            const el = document.getElementById('hbC_' + c);
+            if (el) el.value = this._f[c] || '';
+        }
     },
 
     async _cargarReclamos() {
@@ -267,22 +300,24 @@ App.registerModule('historico', {
     // ---------- Datos filtrados (chips año/mes + texto de los buscadores) ----------
     // Los buscadores filtran por CONTIENEN en vivo: escribir 'panora' muestra
     // PANORAMA ACRISTALAMIENTOS, PANORAMA SA, etc. sin recargar nada.
-    _filtradas() {
+    _txtOk(f) {
         const contiene = (valor, filtro) => {
             if (!filtro) return true;
             return String(valor || '').toLowerCase().includes(String(filtro).toLowerCase());
         };
+        return contiene(f.cliente, this._f.cliente)
+            && (contiene(f.familia, this._f.familia) || contiene(f.familia_padre, this._f.familia))
+            && contiene(f.grupo, this._f.grupo)
+            && contiene(f.vendedor, this._f.vendedor)
+            && contiene(f.entrega, this._f.entrega);
+    },
+    _filtradas() {
         return this._filas.filter(f => {
             const anio = (f.mes || '').slice(0, 4);
             const mes = Number((f.mes || '').slice(5, 7));
             if (this._anios.length && !this._anios.includes(anio)) return false;
             if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
-            if (!contiene(f.cliente, this._f.cliente)) return false;
-            if (!contiene(f.familia, this._f.familia) && !contiene(f.familia_padre, this._f.familia)) return false;
-            if (!contiene(f.grupo, this._f.grupo)) return false;
-            if (!contiene(f.vendedor, this._f.vendedor)) return false;
-            if (!contiene(f.entrega, this._f.entrega)) return false;
-            return true;
+            return this._txtOk(f);
         });
     },
 
@@ -290,17 +325,11 @@ App.registerModule('historico', {
     // Cada fila trae los dias de su mes (dias_mes): se suma 1 vez por mes.
     _diasFiltrados() {
         const porMes = {};
-        for (const f of this._filas) {
+        for (const f of this._filtradas()) {
             if (!porMes[f.mes]) porMes[f.mes] = Number(f.dias_mes || 0);
         }
         let d = 0;
-        for (const mes of Object.keys(porMes)) {
-            const anio = mes.slice(0, 4);
-            const m = Number(mes.slice(5, 7));
-            if (this._anios.length && !this._anios.includes(anio)) continue;
-            if (this._mesSel.length && !this._mesSel.includes(m)) continue;
-            d += porMes[mes];
-        }
+        for (const mes of Object.keys(porMes)) d += porMes[mes];
         return d;
     },
 
@@ -359,7 +388,7 @@ App.registerModule('historico', {
         const tonsPrev = (this._anios.length <= 1) ? this._filas.filter(f => {
             if ((f.mes || '').slice(0, 4) !== String(Number(anioSel) - 1)) return false;
             if (this._mesSel.length && !this._mesSel.includes(Number((f.mes || '').slice(5, 7)))) return false;
-            return true;
+            return this._txtOk(f);
         }).reduce((s, f) => s + Number(f.kilos || 0), 0) / 1000 : 0;
         const varPct = tonsPrev > 0 ? ((tonsAnio - tonsPrev) / tonsPrev) * 100 : null;
 
@@ -572,12 +601,32 @@ App.registerModule('historico', {
     },
 
     // ---------- Consumo de materia prima (receta BOM) ----------
+    // por_mp viaja comprimido por diccionario (41k filas con dims): se expande
+    // una sola vez aqui a objetos.
+    _mpDeco(mp) {
+        if (Array.isArray(mp)) return mp;
+        if (!mp || !mp.rows) return [];
+        const { dict, strCols, rows } = mp;
+        return rows.map(a => {
+            const o = {};
+            strCols.forEach((c, i) => { o[c] = dict[c][a[i]]; });
+            o.espesor = a[strCols.length]; o.unidades = a[strCols.length + 1];
+            o.m2 = a[strCols.length + 2]; o.kilos = a[strCols.length + 3]; o.ml = a[strCols.length + 4];
+            return o;
+        });
+    },
     _mpFiltradas() {
+        const contiene = (v, f) => !f || String(v || '').toLowerCase().includes(String(f).toLowerCase());
         return (this._porMP || []).filter(f => {
             const anio = (f.mes || '').slice(0, 4);
             const mes = Number((f.mes || '').slice(5, 7));
             if (this._anios.length && !this._anios.includes(anio)) return false;
             if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
+            if (!contiene(f.cliente, this._f.cliente)) return false;
+            if (!contiene(f.familia, this._f.familia) && !contiene(f.familia_padre, this._f.familia)) return false;
+            if (!contiene(f.grupo, this._f.grupo)) return false;
+            if (!contiene(f.vendedor, this._f.vendedor)) return false;
+            if (!contiene(f.entrega, this._f.entrega)) return false;
             return true;
         });
     },
@@ -1483,7 +1532,7 @@ App.registerModule('historico', {
         return `
         <div class="rq-blocks">
             <div class="rq-block">
-                <div class="k">📊 ¿Cuántos reclamos?</div>
+                <div class="rq-head"><div class="rq-ic">📊</div><div class="k">¿Cuántos reclamos?</div></div>
                 <div class="v">${this._num(det.length, 0)} <small>en ${escText(anioSel)}</small></div>
                 <div class="chips">
                     <span class="rq-chip"><b>${this._num(det.length / meses, 0)}</b> promedio/mes</span>
@@ -1491,7 +1540,7 @@ App.registerModule('historico', {
                 </div>
             </div>
             <div class="rq-block">
-                <div class="k">💰 ¿Cuánto cuesta?</div>
+                <div class="rq-head"><div class="rq-ic red">💰</div><div class="k">¿Cuánto cuesta?</div></div>
                 <div class="v rq-red">$${this._num(tot.costo, 0)}</div>
                 <div class="chips">
                     <span class="rq-chip"><b class="rq-red">$${this._num(costoProm, 0)}</b> promedio/mes</span>
@@ -1499,7 +1548,7 @@ App.registerModule('historico', {
                 </div>
             </div>
             <div class="rq-block">
-                <div class="k">✅ ¿Cómo se resuelve?</div>
+                <div class="rq-head"><div class="rq-ic green">✅</div><div class="k">¿Cómo se resuelve?</div></div>
                 <div class="v rq-green">${this._num(pctRes, 0)}% <small>resuelto</small></div>
                 <div class="chips">
                     <span class="rq-chip g"><b>${this._num(resol.fab, 0)}</b> fabricación nueva</span>
@@ -1877,8 +1926,12 @@ App.registerModule('historico', {
             .rq-blocks{display:grid;grid-template-columns:1fr 1fr 1fr;gap:13px;margin-bottom:12px}
             .rq-block{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:15px 18px;transition:transform .18s ease, box-shadow .18s ease}
             .rq-block:hover{transform:translateY(-2px);box-shadow:0 10px 24px rgba(15,23,42,.12)}
+            .rq-head{display:flex;align-items:center;gap:11px}
+            .rq-ic{width:44px;height:44px;flex-shrink:0;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:20px;background:linear-gradient(135deg,#dbeafe,#bfdbfe);box-shadow:inset 0 -2px 6px rgba(15,23,42,.08)}
+            .rq-ic.red{background:linear-gradient(135deg,#fee2e2,#fecaca)}
+            .rq-ic.green{background:linear-gradient(135deg,#dcfce7,#bbf7d0)}
             .rq-block .k{font-size:10px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;color:#8494a8}
-            .rq-block .v{font-size:38px;font-weight:800;line-height:1.05;margin-top:3px;letter-spacing:-.5px;color:#0f172a}
+            .rq-block .v{font-size:38px;font-weight:800;line-height:1.05;margin-top:11px;letter-spacing:-.5px;color:#0f172a}
             .rq-block .v small{font-size:14px;font-weight:600;color:#8494a8;margin-left:4px;letter-spacing:0}
             .rq-block .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
             .rq-chip{font-size:10.5px;font-weight:700;background:#f1f5f9;color:#475569;padding:3px 10px;border-radius:20px;white-space:nowrap;font-variant-numeric:tabular-nums}
