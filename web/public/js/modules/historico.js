@@ -393,21 +393,31 @@ App.registerModule('historico', {
         const varPct = tonsPrev > 0 ? ((tonsAnio - tonsPrev) / tonsPrev) * 100 : null;
 
         body.innerHTML = `
-            <div class="hb-grid">
-                <div class="hb-kpis">
-                    ${this._kpi('📊', 'Tons. promedio mes', this._num(tons / meses, 1), 'morado')}
-                    ${this._kpi('💵', 'Valor por tonelada ($/t)', tot.valor > 0 && tons > 0 ? this._num(tot.valor / tons, 0) : 's/precio', 'verde')}
-                    <div class="hb-kpi c-azul"><div class="ic">🏭</div><div>
-                        <div class="hb-kpi-lbl">Tons. año</div>
-                        <div class="hb-kpi-val">${this._num(tonsAnio, 1)}${varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'up' : 'down') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''}</div>
-                        ${tonsPrev ? '<div class="hb-kpi-sub">Año pasado (mismo periodo): ' + this._num(tonsPrev, 1) + '</div>' : ''}
-                    </div></div>
-                    ${this._kpi('📦', 'Un promedio mes', this._num(tot.unidades / meses, 0), 'naranja')}
-                    ${this._kpi('🧱', 'Media M² mes', this._num(tot.m2 / meses, 0), 'cyan')}
-                    ${this._kpi('⚖', 'Tons. por día', this._num(tons / (dias || 1), 2), 'verde')}
-                    ${this._kpi('📅', 'Cant. de días', this._num(dias, 0), 'azul')}
-                </div>
-                <div class="hb-main">
+            <div class="rq-blocks auto">
+                ${this._rqCard('📊', 'morado', 'Tons. promedio mes', this._num(tons / meses, 1), [
+                    `<span class="rq-chip"><b>${this._num(tons, 1)}</b> t en el periodo</span>`,
+                    `<span class="rq-chip"><b>${this._num(meses, 0)}</b> meses</span>`
+                ])}
+                ${this._rqCard('💵', 'verde', 'Valor por tonelada ($/t)', tot.valor > 0 && tons > 0 ? this._num(tot.valor / tons, 0) : 's/precio', [
+                    `<span class="rq-chip"><b>$${this._num(tot.valor, 0)}</b> valor total</span>`
+                ])}
+                ${this._rqCard('🏭', 'azul', 'Tons. año', this._num(tonsAnio, 1) + (varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'up' : 'down') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''), tonsPrev ? [
+                    `<span class="rq-chip"><b>${this._num(tonsPrev, 1)}</b> t año pasado (mismo periodo)</span>`
+                ] : [])}
+                ${this._rqCard('📦', 'naranja', 'Un promedio mes', this._num(tot.unidades / meses, 0), [
+                    `<span class="rq-chip"><b>${this._num(tot.unidades, 0)}</b> un en el periodo</span>`
+                ])}
+                ${this._rqCard('🧱', 'cyan', 'Media M² mes', this._num(tot.m2 / meses, 0), [
+                    `<span class="rq-chip"><b>${this._num(tot.m2, 0)}</b> m² en el periodo</span>`
+                ])}
+                ${this._rqCard('⚖', 'verde', 'Tons. por día', this._num(tons / (dias || 1), 2), [
+                    `<span class="rq-chip"><b>${this._num(dias, 0)}</b> días con entrega</span>`
+                ])}
+                ${this._rqCard('📅', 'azul', 'Cant. de días', this._num(dias, 0), [
+                    `<span class="rq-chip"><b>${this._num(meses, 0)}</b> meses activos</span>`
+                ])}
+            </div>
+            <div class="hb-main">
                     ${this._graficoMeses(filas)}
                     <div class="hb-bottom">
                         ${this._tablaFamilias(filas)}
@@ -420,12 +430,20 @@ App.registerModule('historico', {
                             ${this._tablaMP()}
                         </div>
                     </div>
-                </div>
-            </div>`;
+                </div>`;
     },
 
-    _kpi(icon, lbl, val, color) {
-        return `<div class="hb-kpi${color ? ' c-' + color : ''}"><div class="ic">${icon}</div><div><div class="hb-kpi-lbl">${lbl}</div><div class="hb-kpi-val">${val}</div></div></div>`;
+    _rqCard(icon, tono, label, valor, chips, vCls) {
+        // Carta resumen ESTILO RECLAMOS (icono badge + etiqueta + valor + chips):
+        // el mismo bloque de la pestana Reclamos y Devoluciones, reutilizado en
+        // todas las pestanas del Power BI para que se vean identicas.
+        const ch = (chips || []).filter(Boolean).join('');
+        return `
+            <div class="rq-block">
+                <div class="rq-head"><div class="rq-ic ${tono || ''}">${icon}</div><div class="k">${label}</div></div>
+                <div class="v ${vCls || ''}">${valor}</div>
+                ${ch ? `<div class="chips">${ch}</div>` : ''}
+            </div>`;
     },
 
     // ---------- Gráfico de barras apiladas por mes × grupo ----------
@@ -674,7 +692,38 @@ App.registerModule('historico', {
         return this._metrica === 'kilos' ? Number(f.kilos || 0) / 1000 : Number(f[this._metrica] || 0);
     },
     _pintarComparativo(filas) {
+        // Resumen del periodo comparado: mismas cartas estilo Reclamos
+        const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0, valor: 0 };
+        const porAnio = {};
+        for (const f of filas) {
+            tot.unidades += Number(f.unidades || 0); tot.kilos += Number(f.kilos || 0);
+            tot.m2 += Number(f.m2 || 0); tot.ml += Number(f.ml || 0); tot.valor += Number(f.valor || 0);
+            const a = (f.mes || '').slice(0, 4);
+            porAnio[a] = (porAnio[a] || 0) + Number(f.kilos || 0);
+        }
+        const anios = Object.keys(porAnio).sort();
+        const tons = tot.kilos / 1000;
+        const mejor = anios.reduce((b, a) => (porAnio[a] > porAnio[b] ? a : b), anios[0] || '');
+        const ultAnio = anios[anios.length - 1] || '';
+        const prevAnio = anios[anios.length - 2] || '';
+        const varUlt = prevAnio && porAnio[prevAnio] > 0 ? ((porAnio[ultAnio] - porAnio[prevAnio]) / porAnio[prevAnio]) * 100 : null;
         return `
+            <div class="rq-blocks auto">
+                ${this._rqCard('📊', 'azul', 'Total del periodo', this._num(tons, 1) + ' <small>t</small>', [
+                    `<span class="rq-chip"><b>${this._num(tot.unidades, 0)}</b> un</span>`,
+                    `<span class="rq-chip"><b>${this._num(tot.m2, 0)}</b> M²</span>`,
+                    `<span class="rq-chip"><b>${this._num(tot.ml, 0)}</b> ml</span>`
+                ])}
+                ${this._rqCard('🏆', 'naranja', 'Mejor año', escText(mejor || '-'), mejor ? [
+                    `<span class="rq-chip"><b>${this._num(porAnio[mejor] / 1000, 1)}</b> t fabricadas</span>`
+                ] : [])}
+                ${this._rqCard('📈', varUlt != null && varUlt >= 0 ? 'verde' : 'rojo', 'Último año vs anterior', ultAnio ? ultAnio + (varUlt != null ? ' <span class="hb-var ' + (varUlt >= 0 ? 'up' : 'down') + '">' + this._num(Math.abs(varUlt), 1) + '% ' + (varUlt >= 0 ? '↑' : '↓') + '</span>' : '') : '-', prevAnio ? [
+                    `<span class="rq-chip"><b>${this._num(porAnio[prevAnio] / 1000, 1)}</b> t en ${escText(prevAnio)}</span>`
+                ] : [])}
+                ${this._rqCard('📅', 'morado', 'Años comparados', this._num(anios.length, 0), anios.length ? [
+                    `<span class="rq-chip"><b>${escText(anios[0])}</b> a <b>${escText(ultAnio)}</b></span>`
+                ] : [])}
+            </div>
             ${this._graficoAniosGrupo(filas)}
             <div class="hb-bottom" style="grid-template-columns:1.7fr 1fr">
                 ${this._graficoLineasAnios(filas)}
@@ -972,11 +1021,20 @@ App.registerModule('historico', {
         const valorTotal = valorizado.reduce((s, r) => s + Number(r.valor || 0), 0);
         const pctMerma = kgFab > 0 && kgMerReal > 0 ? (kgMerReal / kgFab) * 100 : null;
         return `
-            <div class="hb-kpis" style="width:100%;flex-direction:row;flex-wrap:wrap;margin-bottom:12px">
-                ${this._kpi('🏭', 'Kg fabricados', this._num(kgFab, 0), 'azul')}
-                ${this._kpi('⚠', 'Kg mermados', this._num(kgMerReal, 0), 'rojo')}
-                ${this._kpi('📉', '% de Merma', pctMerma != null ? this._num(pctMerma, 2) + '%' : '-', 'naranja')}
-                ${this._kpi('💰', 'Valor mermado ($)', this._num(valorTotal, 0), 'verde')}
+            <div class="rq-blocks auto">
+                ${this._rqCard('🏭', 'azul', 'Kg fabricados', this._num(kgFab, 0), [
+                    `<span class="rq-chip"><b>${this._num(kgFab / 1000, 1)}</b> t</span>`
+                ])}
+                ${this._rqCard('⚠', 'rojo', 'Kg mermados', this._num(kgMerReal, 0), [
+                    `<span class="rq-chip r"><b>${this._num(kgMerReal / 1000, 1)}</b> t</span>`
+                ])}
+                ${this._rqCard('📉', 'naranja', '% de Merma', pctMerma != null ? this._num(pctMerma, 2) + '%' : '-', [
+                    `<span class="rq-chip a"><b>${this._num(det.length, 0)}</b> registros</span>`
+                ])}
+                ${this._rqCard('💰', 'verde', 'Valor mermado ($)', this._num(valorTotal, 0), [
+                    `<span class="rq-chip"><b>${this._num(valorizado.length, 0)}</b> con precio</span>`,
+                    `<span class="rq-chip"><b>${this._num(det.length - valorizado.length, 0)}</b> s/precio</span>`
+                ])}
             </div>
             <div class="hb-grid" style="align-items:flex-start">
                 <div class="hb-kpis" style="width:330px;flex-shrink:0">
@@ -1229,6 +1287,25 @@ App.registerModule('historico', {
         }).reduce((s, f) => s + Number(f.kilos || 0), 0) / 1000 : 0;
         const varPct = tonsPrev > 0 ? ((tons - tonsPrev) / tonsPrev) * 100 : null;
         return `
+            <div class="rq-blocks auto">
+                ${this._rqCard('📥', 'verde', 'Tons. ingresadas (FIngreso SAP)', this._num(tons, 1), [
+                    `<span class="rq-chip"><b>${this._num(tonsPrev, 1)}</b> vs año pasado</span>`,
+                    varPct != null ? `<span class="rq-chip ${varPct >= 0 ? 'g' : 'r'}"><b>${this._num(Math.abs(varPct), 1)}% ${varPct >= 0 ? '↑' : '↓'}</b></span>` : ''
+                ])}
+                ${this._rqCard('⏱', 'azul', 'Tons. promedio / día', this._num(promDia, 1), [
+                    `<span class="rq-chip"><b>${this._num(dias, 0)}</b> días con ingreso</span>`,
+                    `<span class="rq-chip"><b>${this._num(proyectada, 1)}</b> venta proyectada al cierre</span>`
+                ])}
+                ${this._rqCard('📦', 'morado', 'Las 4 unidades', this._num(tot.unidades, 0) + ' <small>un</small>', [
+                    `<span class="rq-chip"><b>${this._num(tot.m2, 0)}</b> M²</span>`,
+                    `<span class="rq-chip"><b>${this._num(tot.kilos, 0)}</b> Kilos</span>`,
+                    `<span class="rq-chip"><b>${this._num(tot.ml, 0)}</b> ml</span>`
+                ])}
+                ${this._rqCard('🧾', 'naranja', 'Resumen', '$' + this._num(tot.valor, 0) + ' <small>valor ingresado</small>', [
+                    `<span class="rq-chip"><b>${this._num(ovs.size, 0)}</b> pedidos (OVs)</span>`,
+                    `<span class="rq-chip"><b>${this._num((tot.kilos - tot.ent_kg) / 1000, 1)}</b> t pendientes de entrega</span>`
+                ])}
+            </div>
             <div class="hb-grid" style="align-items:stretch">
                 <div class="hb-kpis" style="width:250px;flex-shrink:0">
                     <div class="hb-card" style="text-align:center;padding:10px 14px 14px">
@@ -1243,36 +1320,6 @@ App.registerModule('historico', {
                     </div>
                 </div>
                 <div class="hb-main">
-                    <div class="hb-bottom" style="grid-template-columns:1fr 1fr 1fr 1fr">
-                        <div class="hb-card hb-stat c-verde"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Tons. ingresadas (FIngreso SAP)</span></div>
-                            <div style="padding:12px 14px">
-                                <div style="font-size:30px;font-weight:800">${this._num(tons, 1)}</div>
-                                <div class="hb-kpi-sub" style="margin-top:6px">vs año pasado: <b>${this._num(tonsPrev, 1)}</b>${varPct != null ? ' <span class="hb-var ' + (varPct >= 0 ? 'up' : 'down') + '">' + this._num(Math.abs(varPct), 1) + '% ' + (varPct >= 0 ? '↑' : '↓') + '</span>' : ''}</div>
-                            </div>
-                        </div>
-                        <div class="hb-card hb-stat c-azul"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Tons. promedio / día</span></div>
-                            <div style="padding:12px 14px">
-                                <div style="font-size:30px;font-weight:800">${this._num(promDia, 1)}</div>
-                                <div class="hb-kpi-sub" style="margin-top:6px">Días con ingreso: <b>${this._num(dias, 0)}</b></div>
-                                <div class="hb-kpi-sub">Venta proyectada al cierre: <b>${this._num(proyectada, 1)}</b></div>
-                            </div>
-                        </div>
-                        <div class="hb-card hb-stat c-morado"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Las 4 unidades</span></div>
-                            <div style="padding:12px 14px">
-                                <div class="hb-kpi-sub">Unidades: <b>${this._num(tot.unidades, 0)}</b></div>
-                                <div class="hb-kpi-sub">M²: <b>${this._num(tot.m2, 0)}</b></div>
-                                <div class="hb-kpi-sub">Kilos: <b>${this._num(tot.kilos, 0)}</b></div>
-                                <div class="hb-kpi-sub">ml: <b>${this._num(tot.ml, 0)}</b></div>
-                            </div>
-                        </div>
-                        <div class="hb-card hb-stat c-naranja"><div class="card-head" style="padding:10px 14px"><span class="hb-card-title">Resumen</span></div>
-                            <div style="padding:12px 14px">
-                                <div class="hb-kpi-sub">N° de pedidos (OVs): <b>${this._num(ovs.size, 0)}</b></div>
-                                <div class="hb-kpi-sub">Valor ingresado: <b>$${this._num(tot.valor, 0)}</b></div>
-                                <div class="hb-kpi-sub">Tons. pendientes de entrega: <b>${this._num((tot.kilos - tot.ent_kg) / 1000, 1)}</b></div>
-                            </div>
-                        </div>
-                    </div>
                     ${this._graficoPedidosMes(filas)}
                     <div class="hb-bottom" style="grid-template-columns:1.2fr 1fr 1fr">
                         ${this._tablaPedidos('Por vendedor', filas, r => r.vendedor || 'Sin vendedor')}
@@ -1924,12 +1971,19 @@ App.registerModule('historico', {
             .hb-neg{color:#dc2626;font-weight:800}
             .hb-dot{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:7px;vertical-align:middle}
             .rq-blocks{display:grid;grid-template-columns:1fr 1fr 1fr;gap:13px;margin-bottom:12px}
+            .rq-blocks.auto{grid-template-columns:repeat(auto-fit,minmax(235px,1fr))}
             .rq-block{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:15px 18px;transition:transform .18s ease, box-shadow .18s ease}
             .rq-block:hover{transform:translateY(-2px);box-shadow:0 10px 24px rgba(15,23,42,.12)}
             .rq-head{display:flex;align-items:center;gap:11px}
             .rq-ic{width:44px;height:44px;flex-shrink:0;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:20px;background:linear-gradient(135deg,#dbeafe,#bfdbfe);box-shadow:inset 0 -2px 6px rgba(15,23,42,.08)}
             .rq-ic.red{background:linear-gradient(135deg,#fee2e2,#fecaca)}
             .rq-ic.green{background:linear-gradient(135deg,#dcfce7,#bbf7d0)}
+            .rq-ic.azul{background:linear-gradient(135deg,#dbeafe,#bfdbfe)}
+            .rq-ic.verde{background:linear-gradient(135deg,#dcfce7,#bbf7d0)}
+            .rq-ic.rojo{background:linear-gradient(135deg,#fee2e2,#fecaca)}
+            .rq-ic.naranja{background:linear-gradient(135deg,#fef3c7,#fde68a)}
+            .rq-ic.morado{background:linear-gradient(135deg,#ede9fe,#ddd6fe)}
+            .rq-ic.cyan{background:linear-gradient(135deg,#cffafe,#a5f3fc)}
             .rq-block .k{font-size:10px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;color:#8494a8}
             .rq-block .v{font-size:38px;font-weight:800;line-height:1.05;margin-top:11px;letter-spacing:-.5px;color:#0f172a}
             .rq-block .v small{font-size:14px;font-weight:600;color:#8494a8;margin-left:4px;letter-spacing:0}
