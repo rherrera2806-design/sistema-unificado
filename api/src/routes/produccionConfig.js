@@ -151,8 +151,11 @@ router.post('/api/produccion/importar-access', canCreate, expressLib.json({ limi
     const filas = req.body.filas;
     if (!tabla) return res.status(400).json({ error: 'No se pudo detectar la tabla: selecciónala manualmente' });
     if (!Array.isArray(filas) || !filas.length) return res.status(400).json({ error: 'El archivo está vacío o no se pudo leer' });
-    console.log('[ACCESS] Importando', tabla, filas.length, 'filas desde', req.body.archivo || 'archivo');
-    const r = await accessImport.importarTabla(tabla, filas);
+    // Lotes: tablas enormes (02_fab_d ~640k filas) se envian por partes
+    const lote = Number.isInteger(req.body.lote) ? req.body.lote : 0;
+    const lotes = Number.isInteger(req.body.lotes) && req.body.lotes > 0 ? req.body.lotes : 1;
+    console.log('[ACCESS] Importando', tabla, filas.length, 'filas (lote', (lote + 1) + '/' + lotes + ') desde', req.body.archivo || 'archivo');
+    const r = await accessImport.importarTabla(tabla, filas, { lote, lotes });
     console.log('[ACCESS] Resultado:', JSON.stringify(r));
     res.json(r);
 }));

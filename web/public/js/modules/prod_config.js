@@ -663,11 +663,62 @@ App.registerModule('prod_config', {
     },
 
     // ---------------- IMPORTAR DESDE ACCESS (SYSPROD) ----------------
-    // Se exporta cada tabla desde Access (Excel/CSV) y se arrastra aqui: el
-    // sistema la detecta por nombre, muestra una vista previa y la importa.
+    // 1) Sube el SYSPROD.accdb completo: se leen todas sus tablas de una vez
+    //    (sin limite de filas, sin pasar por Excel).
+    // 2) Alternativa: exporta UNA tabla desde Access a Excel/CSV y subela.
     // Re-ejecutable: cada tabla se re-importa completa sin duplicar datos.
     _accessFilas: [],
     _accessArchivo: '',
+    _accessTablas: [],   // [{ key, label, filas }] al subir un .accdb
+    _accDb: null,        // MDBReader del .accdb abierto (lectura perezosa)
+    _accArchivoDb: '',
+    // Orden de importacion (el detalle depende de su encabezado):
+    // 01_d usa _fab/pt/repo no; 02_d necesita _fab_e_bak, 03_d _pt_e_bak,
+    // 09_d las ordenes historicas y sus _repo_e_bak.
+    _accOrden: ['01_orden_e', '01_orden_d', '01_orden_n', '02_fab_e', '02_fab_d',
+                '03_pt_e', '03_pt_d', '04_reclamos', '09_repo_e', '09_repo_d',
+                '10_motivo', '10_detalle'],
+    _accLabels: {
+        '01_orden_e': '01 · Órdenes de trabajo (E) — encabezados de pedido',
+        '01_orden_d': '01 · Órdenes de trabajo (D) — items/productos',
+        '01_orden_n': '01 · Órdenes de trabajo (N) — notas',
+        '02_fab_e': '02 · Registro de fabricación (E) — partes por estación',
+        '02_fab_d': '02 · Registro de fabricación (D) — detalle fabricado',
+        '03_pt_e': '03 · Producto terminado (E) — partes a bodega',
+        '03_pt_d': '03 · Producto terminado (D) — detalle entregado',
+        '04_reclamos': '04 · Reclamos — catálogo de motivos',
+        '09_repo_e': '09 · Reposición interna (E) — partes de merma',
+        '09_repo_d': '09 · Reposición interna (D) — detalle de merma',
+        '10_motivo': '10 · Reclamos — catálogo de motivos (10_Motivo)',
+        '10_detalle': '10 · Reclamos y devoluciones — DETALLE (los reclamos)'
+    },
+    // Deteccion de la tabla por el nombre REAL de la tabla de Access.
+    // Estrito: en SYSPROD hay otras tablas parecidas (04_Despacho,
+    // 03_Devolucion bodega, 02_Registro de maestros...) que NO se importan.
+    _accDetectar(nombre) {
+        const n = String(nombre || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const enc = n.includes('(e)') || n.includes('_e') || n.includes('encabez');
+        if (n.includes('10_motivo') || n.includes('10 motivo')) return '10_motivo';
+        if (n.includes('10_detalle') || n.includes('10 detalle')) return '10_detalle';
+        if (n.includes('reclam')) return '04_reclamos';
+        if (n.includes('orden de trabajo')) {
+            if (n.includes('(n)') || n.includes('_n')) return '01_orden_n';
+            return enc ? '01_orden_e' : '01_orden_d';
+        }
+        if (n.includes('registro de fabricacion')) return enc ? '02_fab_e' : '02_fab_d';
+        if (n.includes('producto terminado')) return enc ? '03_pt_e' : '03_pt_d';
+        if (n.includes('reposicion')) return enc ? '09_repo_e' : '09_repo_d';
+        return null;
+    },
+    // Valor de Access -> texto para el servidor (fechas naive, adjuntos)
+    _accVal(v) {
+        if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 19).replace('T', ' ');
+        if (v && typeof v === 'object') {
+            if (Array.isArray(v)) return v.map(x => (x && x.name) || '').filter(Boolean).join(', ');
+            return String(v.name || '');
+        }
+        return v;
+    },
     async loadImportarAccess(token) {
         const container = document.getElementById('prodConfigContent');
         container.innerHTML = `
@@ -675,21 +726,21 @@ App.registerModule('prod_config', {
                 <div class="m-hero" style="padding:10px 14px">
                     <div style="position:relative;z-index:1">
                         <h2 style="margin:0;font-size:15px;font-weight:800;color:white">Importar desde Access (SYSPROD)</h2>
-                        <p style="margin:2px 0 0;font-size:10px;color:rgba(255,255,255,0.7)">Exporta cada tabla desde Access y súbela aquí para actualizar la información del sistema</p>
+                        <p style="margin:2px 0 0;font-size:10px;color:rgba(255,255,255,0.7)">Sube el SYSPROD.accdb completo para actualizar la información del sistema (sin límite de filas)</p>
                     </div>
                 </div>
                 <div class="m-card">
-                    <div class="m-card-header"><h3 style="margin:0;font-size:13px">1 · Exporta la tabla desde Access y súbela</h3></div>
+                    <div class="m-card-header"><h3 style="margin:0;font-size:13px">1 · Sube el archivo de Access</h3></div>
                     <div class="m-card-body">
-                        <p style="font-size:11px;color:#64748b;margin:0 0 10px">En Access: clic derecho sobre la tabla → <b>Exportar</b> → <b>Excel</b> (o Texto con delimitadores) → guarda el archivo y selecciónalo aquí. La tabla se detecta por el nombre del archivo; si falla, elígela en el selector.</p>
+                        <p style="font-size:11px;color:#64748b;margin:0 0 10px"><b>Recomendado:</b> copia el archivo <b>SYSPROD.accdb</b> completo y selecciónalo aquí: el sistema lee todas sus tablas de una vez. También puedes subir una tabla suelta exportada a Excel/CSV.</p>
                         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
                             <div class="form-group" style="min-width:320px;flex:1">
-                                <label>Tabla de origen</label>
+                                <label>Tabla de origen (solo para archivos exportados sueltos)</label>
                                 <select class="form-control" id="accTabla"><option value="">-- Detectar por nombre de archivo --</option></select>
                             </div>
                             <div class="form-group" style="flex:2">
-                                <label>Archivo exportado (.xlsx / .csv / .tsv)</label>
-                                <input class="form-control" type="file" id="accArchivo" accept=".xlsx,.xls,.csv,.tsv,.txt" onchange="App.modules.prod_config.accessLeer(this)">
+                                <label>Archivo (.accdb / .mdb / .xlsx / .csv / .tsv)</label>
+                                <input class="form-control" type="file" id="accArchivo" accept=".accdb,.mdb,.xlsx,.xls,.csv,.tsv,.txt" onchange="App.modules.prod_config.accessLeer(this)">
                             </div>
                         </div>
                         <div id="accPreview"></div>
@@ -716,10 +767,19 @@ App.registerModule('prod_config', {
         const f = input.files && input.files[0];
         if (!f) return;
         const prev = document.getElementById('accPreview');
+        const ext = (f.name.toLowerCase().split('.').pop() || '');
+        if (ext === 'accdb' || ext === 'mdb') {
+            try {
+                prev.innerHTML = '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:12px;color:#475569">Leyendo el archivo de Access... (284 MB se leen en unos segundos, sin subirlos a internet)</div>';
+                await this._accessLeerAccdb(f, prev);
+            } catch (e) {
+                if (prev) prev.innerHTML = `<div style="background:#fee2e2;border:1px solid #fecaca;border-radius:10px;padding:10px 12px;color:#b91c1c;font-size:12px">Error al leer el archivo: ${escapeHtml(e.message)}</div>`;
+            }
+            return;
+        }
         try {
             const buf = await f.arrayBuffer();
             let filas = [];
-            const ext = (f.name.toLowerCase().split('.').pop() || '');
             if (ext === 'xlsx' || ext === 'xls') {
                 const wb = XLSX.read(buf, { type: 'array', cellDates: true });
                 filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '', raw: false });
@@ -731,6 +791,7 @@ App.registerModule('prod_config', {
                 filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '', raw: false });
             }
             this._accessFilas = filas;
+            this._accessTablas = [];
             this._accessArchivo = f.name;
             const cols = filas.length ? Object.keys(filas[0]) : [];
             if (prev) {
@@ -748,6 +809,122 @@ App.registerModule('prod_config', {
         } catch (e) {
             if (prev) prev.innerHTML = `<div style="background:#fee2e2;border:1px solid #fecaca;border-radius:10px;padding:10px 12px;color:#b91c1c;font-size:12px">Error al leer el archivo: ${escapeHtml(e.message)}</div>`;
         }
+    },
+
+    // Lee el .accdb directamente en el navegador (mdb-reader): lista las
+    // tablas con su cantidad de filas y muestra una vista previa. Los datos
+    // se leen tabla por tabla al importar (la memoria da justo).
+    async _accessLeerAccdb(f, prev) {
+        const buf = await f.arrayBuffer();
+        const MDBReader = window.MDBReader, MDBBuffer = window.MDBBuffer;
+        if (typeof MDBReader !== 'function') throw new Error('No se cargó el lector de Access (mdb-reader)');
+        const db = new MDBReader(MDBBuffer.from(new Uint8Array(buf)));
+        const nombres = db.getTableNames();
+        const tablas = [];
+        for (const nombre of nombres) {
+            const key = this._accDetectar(nombre);
+            if (!key || tablas.some(t => t.key === key)) continue;
+            const t = db.getTable(nombre);
+            tablas.push({ key, nombre, filas: t.rowCount, tabla: t });
+        }
+        tablas.sort((a, b) => this._accOrden.indexOf(a.key) - this._accOrden.indexOf(b.key));
+        this._accDb = db;
+        this._accArchivoDb = f.name;
+        this._accessArchivo = f.name;
+        this._accessTablas = tablas;
+        this._accessFilas = [];
+        const total = tablas.reduce((a, t) => a + t.filas, 0);
+        // Vista previa: primeras filas de cada tabla (lectura temprana)
+        const previews = tablas.slice(0, 2).map(t => {
+            const filas = t.tabla.getData({ rowLimit: 2 }) || [];
+            const cols = filas.length ? Object.keys(filas[0]) : [];
+            return `<div style="margin-top:8px"><div style="font-size:10px;font-weight:700;color:#334155">${escapeHtml(t.nombre)}</div>
+                <div style="overflow-x:auto"><table style="font-size:10px;border-collapse:collapse">
+                <thead><tr>${cols.slice(0, 10).map(c => `<th style="padding:3px 8px;background:#f8fafc;border:1px solid #e2e8f0">${escapeHtml(c)}</th>`).join('')}</tr></thead>
+                <tbody>${filas.map(r => `<tr>${cols.slice(0, 10).map(c => `<td style="padding:3px 8px;border:1px solid #e2e8f0">${escapeHtml(String(this._accVal(r[c]) == null ? '' : this._accVal(r[c])))}</td>`).join('')}</tr>`).join('')}</tbody>
+            </table></div></div>`;
+        }).join('');
+        if (prev) {
+            prev.innerHTML = `
+                <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px 12px;margin-top:10px">
+                    <div style="font-size:12px;font-weight:700;color:#14532d">✔ ${escapeHtml(f.name)} · ${tablas.length} tablas detectadas · ${total.toLocaleString('es-CL')} filas en total</div>
+                    <div style="margin-top:8px">${tablas.map(t => `
+                        <div style="display:flex;justify-content:space-between;gap:10px;font-size:11px;color:#475569;padding:3px 0;border-bottom:1px dashed #e2e8f0">
+                            <span>✔ ${escapeHtml(this._accLabels[t.key] || t.nombre)}</span>
+                            <span style="font-weight:700;color:#14532d">${t.filas.toLocaleString('es-CL')} filas</span>
+                        </div>`).join('')}</div>
+                    ${previews}
+                    <button class="btn btn-accent" style="margin-top:10px" onclick="App.modules.prod_config.accessImportarTodo()">Importar las ${tablas.length} tablas (${total.toLocaleString('es-CL')} filas)</button>
+                </div>`;
+        }
+    },
+
+    // Importa todas las tablas del .accdb en orden. Las tablas grandes se
+    // envian en lotes (el detalle 02_fab_d llega a 640k filas).
+    async accessImportarTodo() {
+        const tablas = this._accessTablas || [];
+        const res = document.getElementById('accResultado');
+        if (!tablas.length) { App.showAlert('Primero selecciona un archivo .accdb', 'danger'); return; }
+        const LOTE = 12000;
+        let html = `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px">
+            <div style="font-size:13px;font-weight:700;color:#0f172a">Importando ${escapeHtml(this._accessArchivoDb || this._accessArchivo || '')}...</div>
+            <div id="accProgreso" style="margin-top:8px"></div></div>`;
+        if (res) res.innerHTML = html;
+        const prog = document.getElementById('accProgreso');
+        const linea = (txt) => { if (prog) prog.innerHTML += `<div style="font-size:11px;color:#475569;padding:2px 0">${txt}</div>`; };
+        // Los items (01_orden_d) heredan cliente/fechas del encabezado (01_orden_e)
+        let encabezados = null;
+        try {
+            for (const t of tablas) {
+                if (t.key === '01_orden_d' && encabezados === null) encabezados = this._accEncabezados();
+                const filas = t.tabla.getData();
+                for (const r of filas) {
+                    for (const k of Object.keys(r)) r[k] = this._accVal(r[k]);
+                    if (t.key === '01_orden_d' && encabezados) {
+                        const e = encabezados[String(r.Id_Pedidos)] || {};
+                        r.Cliente = e.Cliente; r.Vendedor = e.Vendedor;
+                        r.FIngreso = e.FIngreso; r.FTermino = e.FTermino;
+                    }
+                }
+                const lotes = Math.max(1, Math.ceil(filas.length / LOTE));
+                let insertadas = 0, extra = '';
+                for (let i = 0; i < lotes; i++) {
+                    const parte = filas.slice(i * LOTE, (i + 1) * LOTE);
+                    const r = await apiJson(await fetch('/api/produccion/importar-access', {
+                        method: 'POST', headers: this._headers(),
+                        body: JSON.stringify({
+                            tabla: t.key, archivo: this._accessArchivo,
+                            filas: parte, lote: i, lotes
+                        })
+                    }));
+                    insertadas += Number(r.insertadas) || 0;
+                    if (r.sin_orden) extra = ` (${r.sin_orden} sin orden asociada)`;
+                    if (lotes > 1) linea(`${escapeHtml(this._accLabels[t.key] || t.key)}: lote ${i + 1}/${lotes}...`);
+                }
+                linea(`✔ ${escapeHtml(this._accLabels[t.key] || t.key)}: ${insertadas.toLocaleString('es-CL')} filas importadas${extra}`);
+            }
+            if (prog) prog.innerHTML += `<div style="font-size:11px;font-weight:700;color:#14532d;margin-top:6px">Importación completada. La información ya se ve en Power BI y en los módulos relacionados. Puedes repetir la carga cuando quieras: se actualiza sin duplicar.</div>`;
+            App.showAlert('Importación completada');
+        } catch (e) {
+            if (prog) prog.innerHTML += `<div style="font-size:11px;color:#b91c1c;font-weight:700">Error: ${escapeHtml(e.message)} — corrige y vuelve a importar (se actualiza sin duplicar).</div>`;
+            App.showAlert('Error: ' + e.message, 'danger');
+        }
+    },
+
+    // Mapa Id_Pedidos -> datos del encabezado (para enriquecer 01_orden_d)
+    _accEncabezados() {
+        const t = (this._accessTablas || []).find(x => x.key === '01_orden_e');
+        if (!t) return {};
+        const mapa = {};
+        for (const e of t.tabla.getData()) {
+            const id = e.Id_Pedidos;
+            if (id == null || mapa[id]) continue;
+            mapa[id] = {
+                Cliente: this._accVal(e.Cliente), Vendedor: this._accVal(e.Vendedor),
+                FIngreso: this._accVal(e.FIngreso), FTermino: this._accVal(e.FTermino)
+            };
+        }
+        return mapa;
     },
 
     async accessImportar() {
