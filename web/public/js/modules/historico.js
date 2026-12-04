@@ -431,7 +431,7 @@ App.registerModule('historico', {
                         ${meses.map(m => {
                             const d = porMes[m];
                             return `<div class="hb-bar-col">
-                                <div class="hb-bar-total">${this._num(d.total, d.total >= 100 ? 0 : 1)}</div>
+                                <div class="hb-bar-total">${this._numCorto(d.total)}</div>
                                 <div class="hb-bar" style="height:${Math.max((d.total / max) * 100, 2)}%">
                                     ${grupos.map(g => {
                                         const v = d.porGrupo[g] || 0;
@@ -440,7 +440,7 @@ App.registerModule('historico', {
                                         const altoPx = (v / max) * 235;
                                         const mostrar = altoPx >= 17;
                                         return `<div class="hb-seg" style="flex:${v};background:${this._col(g)}" title="${escText(g)}: ${this._num(v, 1)}${unidadFmt[metrica]}">
-                                            ${mostrar ? '<span class="hb-seg-val" style="color:' + this._textoSeg(this._col(g)) + '">' + this._num(v, v >= 100 ? 0 : 1) + '</span>' : ''}
+                                            ${mostrar ? '<span class="hb-seg-val" style="color:' + this._textoSeg(this._col(g)) + '">' + this._numCorto(v) + '</span>' : ''}
                                         </div>`;
                                     }).join('')}
                                 </div>
@@ -667,13 +667,13 @@ App.registerModule('historico', {
                         ${anios.map(a => {
                             const d = porAnio[a];
                             return `<div class="hb-bar-col">
-                                <div class="hb-bar-total">${this._num(d.total, d.total >= 100 ? 0 : 1)}</div>
+                                <div class="hb-bar-total">${this._numCorto(d.total)}</div>
                                 <div class="hb-bar" style="height:${Math.max((d.total / max) * 100, 2)}%">
                                     ${grupos.map(g => {
                                         const v = d.porGrupo[g] || 0;
                                         if (!v) return '';
                                         return `<div class="hb-seg" style="flex:${v};background:${this._col(g)}" title="${escText(g)}: ${this._num(v, 1)}${unidadFmt[metrica]}">
-                                            <span class="hb-seg-val" style="color:${this._textoSeg(this._col(g))}">${this._num(v, v >= 100 ? 0 : 1)}</span>
+                                            <span class="hb-seg-val" style="color:${this._textoSeg(this._col(g))}">${this._numCorto(v)}</span>
                                         </div>`;
                                     }).join('')}
                                 </div>
@@ -727,7 +727,7 @@ App.registerModule('historico', {
                             const y = padT + p * (H - padT - padB);
                             const v = minY + (maxY - minY) * (1 - p);
                             return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>
-                                    <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#94a3b8">${this._num(v, v >= 100 ? 0 : 1)}</text>`;
+                                    <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#94a3b8">${this._numCorto(v)}</text>`;
                         }).join('')}
                         ${meses.map((m, i) => `<text x="${px(i)}" y="${H - 14}" text-anchor="middle" font-size="11" fill="#64748b">${nombres[m - 1]}</text>`).join('')}
                         ${anios.map((a, ai) => {
@@ -740,7 +740,7 @@ App.registerModule('historico', {
                                 + meses.map((m, i) => {
                                     const v = (datos[a] && datos[a][m]) || 0;
                                     return `<circle cx="${pts[i][0]}" cy="${pts[i][1]}" r="4.5" fill="${colorDe(a)}"><title>${escText(a)} · ${nombres[m - 1]}: ${this._num(v, 1)} ${etiqueta}</title></circle>`
-                                        + `<text x="${pts[i][0]}" y="${pts[i][1] + off}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${colorDe(a)}">${this._num(v, v >= 100 ? 0 : 1)}</text>`;
+                                        + `<text x="${pts[i][0]}" y="${pts[i][1] + off}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${colorDe(a)}">${this._numCorto(v)}</text>`;
                                 }).join('');
                         }).join('')}
                     </svg>
@@ -1276,12 +1276,12 @@ App.registerModule('historico', {
                         ${meses.map(m => {
                             const d = porMes[m];
                             return `<div class="hb-bar-col">
-                                <div class="hb-bar-total">${this._num(d.total, d.total >= 100 ? 0 : 1)}</div>
+                                <div class="hb-bar-total">${this._numCorto(d.total)}</div>
                                 <div class="hb-bar" style="height:${Math.max((d.total / max) * 100, 2)}%">
                                     ${grupos.map(g => {
                                         const v = d.porGrupo[g] || 0;
                                         if (!v) return '';
-                                        return `<div class="hb-seg" style="flex:${v};background:${this._col(g)}" title="${escText(g)}: ${this._num(v, 1)} ${etiqueta}"><span class="hb-seg-val" style="color:${this._textoSeg(this._col(g))}">${this._num(v, v >= 100 ? 0 : 1)}</span></div>`;
+                                        return `<div class="hb-seg" style="flex:${v};background:${this._col(g)}" title="${escText(g)}: ${this._num(v, 1)} ${etiqueta}"><span class="hb-seg-val" style="color:${this._textoSeg(this._col(g))}">${this._numCorto(v)}</span></div>`;
                                     }).join('')}
                                 </div>
                                 <div class="hb-bar-lbl">${porDia ? escText(m.slice(8) + '/' + m.slice(5, 7)) : escText(m.slice(5) + '/' + m.slice(2, 4))}</div>
@@ -1779,6 +1779,12 @@ App.registerModule('historico', {
     },
     _num(n, dec) {
         return Number(n || 0).toLocaleString('es-CL', { minimumFractionDigits: dec || 0, maximumFractionDigits: dec || 0 });
+    },
+    _numCorto(n) {
+        const v = Number(n || 0), abs = Math.abs(v);
+        if (abs >= 1000000) return this._num(v / 1000000, 1) + 'm';
+        if (abs >= 10000) return this._num(v / 1000, 1) + 'k';
+        return this._num(v, v >= 100 ? 0 : 1);
     },
 
     _estilos() {
