@@ -348,15 +348,15 @@ router.get('/api/historico/reclamos', canView, async (req, res, next) => {
                         THEN ROUND(EXTRACT(EPOCH FROM (r.fecha_fin - r.fecha_ingreso)) / 86400.0, 2) END AS dias_cierre,
                    -- VALORIZACION: SIEMPRE desde el Excel de precios SAP importado
                    -- (sap_precios: pedido + item + valor unitario) x cantidad del item.
-                   -- Los tres datos deben calzar; donde no hay precio no se valoriza.
+                   -- Soporta OV multiple (ej '112371-11795'): busca cada numero.
                    (SELECT COALESCE(SUM(sp.precio_unitario * COALESCE(NULLIF(it->>'cantidad','')::numeric, 1)), 0)
                     FROM jsonb_array_elements(COALESCE(r.items, '[]'::jsonb)) it
-                    JOIN sap_precios sp ON sp.pedido_sap_id = r.numero_orden
+                    JOIN sap_precios sp ON sp.pedido_sap_id = ANY(string_to_array(regexp_replace(r.numero_orden, '[^0-9]+', ',', 'g'), ','))
                         AND sp.item_numero = COALESCE(NULLIF(it->>'item','')::int, 1)
                    ) AS valor,
                    (SELECT COUNT(*)
                     FROM jsonb_array_elements(COALESCE(r.items, '[]'::jsonb)) it
-                    WHERE EXISTS (SELECT 1 FROM sap_precios sp2 WHERE sp2.pedido_sap_id = r.numero_orden
+                    WHERE EXISTS (SELECT 1 FROM sap_precios sp2 WHERE sp2.pedido_sap_id = ANY(string_to_array(regexp_replace(r.numero_orden, '[^0-9]+', ',', 'g'), ','))
                         AND sp2.item_numero = COALESCE(NULLIF(it->>'item','')::int, 1))
                    ) AS items_con_precio,
                    (SELECT COUNT(*) FROM jsonb_array_elements(COALESCE(r.items, '[]'::jsonb)) it) AS items_total,

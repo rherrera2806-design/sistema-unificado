@@ -1376,8 +1376,9 @@ App.registerModule('historico', {
             un.ml += (2 * (Number(it.ancho || 0) + Number(it.alto || 0)) / 1000) * cant;
         }
         // COSTO: SIEMPRE valorizado desde el Excel de precios SAP importado
-        // (sap_precios: pedido + item + valor unitario) - nunca de datos capturados
-        un.costo = Number(r.valor || 0);
+        // (sap_precios: pedido + item + valor unitario) - nunca de datos capturados.
+        // Lo RECHAZADO no se valora (no hay perdida).
+        un.costo = /rechaz/i.test(String(r.resolucion || '')) ? 0 : Number(r.valor || 0);
         return un;
     },
     _recFiltradas() {
@@ -1740,7 +1741,7 @@ App.registerModule('historico', {
             <div class="hb-card" style="margin-top:12px">
                 <div class="hb-card-head"><span class="hb-card-title">Detalle de reclamos</span><span class="hb-sub2">${this._num(det.length)} reclamos</span></div>
                 <div class="hb-table-wrap"><table class="hb-table">
-                    <thead><tr><th class="sticky">N°</th><th style="text-align:left">Fecha</th><th style="text-align:left">Cliente</th><th>Orden</th><th>Item</th><th style="text-align:left">Motivo</th><th style="text-align:left">Responsable</th><th style="text-align:left">Estado</th><th>Un</th><th>Costo $</th></tr></thead>
+                    <thead><tr><th class="sticky">N°</th><th style="text-align:left">Fecha</th><th style="text-align:left">Cliente</th><th>Orden</th><th>Item</th><th style="text-align:left">Motivo</th><th style="text-align:left">Responsable</th><th style="text-align:left">Estado</th><th style="text-align:left">Resolución</th><th>Un</th><th>Costo $</th></tr></thead>
                     <tbody>
                         ${det.map(r => {
                             const u = this._recUnidades(r);
@@ -1753,8 +1754,9 @@ App.registerModule('historico', {
                                 <td style="text-align:left;font-weight:400">${escText(this._tCase(r.motivo || ''))}</td>
                                 <td style="text-align:left;font-weight:400">${escText(this._tCase(r.responsable_falla || ''))}</td>
                                 <td style="text-align:left"><span class="hb-dot" style="background:${estCol(r.estado).includes('dcfce7') ? '#22c55e' : estCol(r.estado).includes('dbeafe') ? '#3b82f6' : estCol(r.estado).includes('fef3c7') ? '#f59e0b' : '#ef4444'}"></span>${escText(this._tCase(r.estado || ''))}</td>
+                                <td style="text-align:left;font-weight:600;color:${/rechaz/i.test(String(r.resolucion || '')) ? '#dc2626' : /acept/i.test(String(r.resolucion || '')) ? '#15803d' : '#94a3b8'}">${escText(this._tCase(r.resolucion || 'Sin resolver'))}</td>
                                 <td>${this._num(u.un, 0)}</td>
-                                <td class="tot ${u.costo ? '' : 'dim'}"><b>${u.costo ? this._num(u.costo, 0) : 's/precio'}</b></td>
+                                <td class="tot ${u.costo ? '' : 'dim'}"><b>${u.costo ? this._num(u.costo, 0) : (/rechaz/i.test(String(r.resolucion || '')) ? '—' : 's/precio')}</b></td>
                             </tr>`;
                         }).join('')}
                     </tbody>
