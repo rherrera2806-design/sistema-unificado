@@ -174,7 +174,8 @@ router.get('/api/historico/filtros', canView, async (req, res, next) => {
     try {
         const r = await query(`${BASE_SQL}
             SELECT 'cliente' AS campo, cliente AS valor, COUNT(*) AS n FROM base GROUP BY cliente
-            UNION ALL SELECT 'familia', familia, COUNT(*) FROM base GROUP BY familia
+            UNION ALL SELECT 'familia', familia_padre, COUNT(*) FROM base GROUP BY familia_padre
+            UNION ALL SELECT 'subfamilia', familia, COUNT(*) FROM base GROUP BY familia
             UNION ALL SELECT 'grupo', grupo, COUNT(*) FROM base GROUP BY grupo
             UNION ALL SELECT 'vendedor', vendedor, COUNT(*) FROM base GROUP BY vendedor
             UNION ALL SELECT 'entrega', entrega, COUNT(*) FROM base GROUP BY entrega`, [null, null]);
@@ -223,6 +224,7 @@ router.get('/api/historico/reposiciones', canView, async (req, res, next) => {
                            COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
                            COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
                            COALESCE(pc.familia, 'Sin familia') AS familia,
+                           COALESCE(fp.nombre_familia, 'Sin familia') AS familia_padre,
                            COALESCE(pc.grupo, 'Sin grupo') AS grupo,
                            COALESCE(NULLIF(TRIM(ped.ruta), ''), NULLIF(TRIM(o.tipo_entrega), ''), 'Sin dato') AS entrega,
                            COALESCE(e.nombre_estacion, m.area_texto, '') AS estacion,
@@ -235,6 +237,11 @@ router.get('/api/historico/reposiciones', canView, async (req, res, next) => {
                     LEFT JOIN estaciones_maestras e ON e.id = m.estacion_id
                     LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
                     LEFT JOIN LATERAL (
+                        SELECT f2.nombre_familia FROM familia_subfamilias fs2
+                        JOIN familias_producto f2 ON f2.id = fs2.familia_id
+                        WHERE LOWER(TRIM(fs2.nombre)) = LOWER(TRIM(pc.familia)) LIMIT 1
+                    ) fp ON TRUE
+                    LEFT JOIN LATERAL (
                         SELECT sp2.precio_unitario FROM sap_precios sp2
                         WHERE sp2.pedido_sap_id = o.pedido_sap_id AND sp2.item_numero = o.item_numero
                         LIMIT 1
@@ -242,7 +249,7 @@ router.get('/api/historico/reposiciones', canView, async (req, res, next) => {
                     WHERE ($1::date IS NULL OR m.created_at::date >= $1) AND ($2::date IS NULL OR m.created_at::date <= $2)
                 )
                 SELECT id, TO_CHAR(fecha, 'YYYY-MM-DD') AS fecha, pedido_sap_id, item_numero,
-                       codigo_producto, descripcion, cliente, vendedor, familia, grupo, entrega, causa, subcausa, area_texto, estacion,
+                       codigo_producto, descripcion, cliente, vendedor, familia, familia_padre, grupo, entrega, causa, subcausa, area_texto, estacion,
                        responsable_area, responsable_nombre,
                        cantidad, m2_mermados, kilos_merma, ml_merma, precio_unitario, valor,
                        (pedido_sap_id || '''' || item_numero) AS enlace
@@ -289,6 +296,8 @@ router.get('/api/historico/pedidos-ingresados', canView, async (req, res, next) 
                            COALESCE(o.fecha_ingreso_sap, o.created_at)::date AS fecha,
                            o.pedido_sap_id AS pedido,
                            COALESCE(pc.grupo, 'Sin grupo') AS grupo,
+                           COALESCE(pc.familia, 'Sin familia') AS familia,
+                           COALESCE(fp.nombre_familia, 'Sin familia') AS familia_padre,
                            COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
                            COALESCE(NULLIF(TRIM(o.tipo_venta), ''), NULLIF(TRIM(ped.tipo_orden), ''), 'Normal') AS tipo,
                            COALESCE(NULLIF(TRIM(o.cliente), ''), ped.cliente, '') AS cliente,
@@ -303,6 +312,11 @@ router.get('/api/historico/pedidos-ingresados', canView, async (req, res, next) 
                     LEFT JOIN pedidos ped ON ped.numero_pedido = o.pedido_sap_id
                     LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
                     LEFT JOIN LATERAL (
+                        SELECT f2.nombre_familia FROM familia_subfamilias fs2
+                        JOIN familias_producto f2 ON f2.id = fs2.familia_id
+                        WHERE LOWER(TRIM(fs2.nombre)) = LOWER(TRIM(pc.familia)) LIMIT 1
+                    ) fp ON TRUE
+                    LEFT JOIN LATERAL (
                         SELECT sp2.precio_unitario FROM sap_precios sp2
                         WHERE sp2.pedido_sap_id = o.pedido_sap_id AND sp2.item_numero = o.item_numero
                         LIMIT 1
@@ -315,7 +329,7 @@ router.get('/api/historico/pedidos-ingresados', canView, async (req, res, next) 
                     WHERE ($1::date IS NULL OR COALESCE(o.fecha_ingreso_sap, o.created_at)::date >= $1)
                       AND ($2::date IS NULL OR COALESCE(o.fecha_ingreso_sap, o.created_at)::date <= $2)
                 )
-                SELECT mes, dia, pedido, grupo, vendedor, tipo, cliente,
+                SELECT mes, dia, pedido, grupo, vendedor, tipo, cliente, familia, familia_padre,
                        SUM(unidades)::int AS unidades,
                        ROUND(SUM(kilos)::numeric, 1) AS kilos,
                        ROUND(SUM(m2)::numeric, 1) AS m2,
@@ -323,7 +337,7 @@ router.get('/api/historico/pedidos-ingresados', canView, async (req, res, next) 
                        ROUND(SUM(precio_unitario * unidades)::numeric, 0) AS valor,
                        SUM(ent_un)::int AS ent_un,
                        ROUND(SUM(ent_kg)::numeric, 1) AS ent_kg
-                FROM base GROUP BY 1, 2, 3, 4, 5, 6, 7`, [desde, hasta]);
+                FROM base GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9`, [desde, hasta]);
             const dias = await client.query(`
                 SELECT TO_CHAR(COALESCE(fecha_ingreso_sap, created_at), 'YYYY-MM') AS mes,
                        COUNT(DISTINCT COALESCE(fecha_ingreso_sap, created_at)::date) AS dias
@@ -356,6 +370,8 @@ router.get('/api/historico/reclamos', canView, async (req, res, next) => {
                    r.cliente, r.numero_orden, r.motivo, r.estado,
                    r.responsable_falla, r.resolucion, r.costo_total, r.items,
                    COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
+                   COALESCE(pc.familia, 'Sin familia') AS familia,
+                   COALESCE(fp.nombre_familia, 'Sin familia') AS familia_padre,
                    CASE WHEN r.fecha_fin IS NOT NULL
                         THEN ROUND(EXTRACT(EPOCH FROM (r.fecha_fin - r.fecha_ingreso)) / 86400.0, 2) END AS dias_cierre,
                    -- VALORIZACION: SIEMPRE desde el Excel de precios SAP importado
@@ -381,6 +397,17 @@ router.get('/api/historico/reclamos', canView, async (req, res, next) => {
                 LIMIT 1
             ) o ON TRUE
             LEFT JOIN pedidos ped ON ped.numero_pedido = r.numero_orden
+            LEFT JOIN LATERAL (
+                SELECT pc2.familia FROM produccion_ordenes o3
+                JOIN produccion_codigos pc2 ON LOWER(TRIM(pc2.codigo)) = LOWER(TRIM(o3.codigo_producto))
+                WHERE o3.pedido_sap_id = ANY(string_to_array(regexp_replace(r.numero_orden, '[^0-9]+', ',', 'g'), ','))
+                LIMIT 1
+            ) pc ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT f2.nombre_familia FROM familia_subfamilias fs2
+                JOIN familias_producto f2 ON f2.id = fs2.familia_id
+                WHERE LOWER(TRIM(fs2.nombre)) = LOWER(TRIM(pc.familia)) LIMIT 1
+            ) fp ON TRUE
             WHERE ($1::date IS NULL OR r.fecha_ingreso::date >= $1)
               AND ($2::date IS NULL OR r.fecha_ingreso::date <= $2)
             ORDER BY r.fecha_ingreso DESC`, [desde, hasta]);

@@ -20,7 +20,7 @@ App.registerModule('historico', {
     _recMetrica: 'cantidad',
     _dias: 0,
     _meses: 0,
-    _f: { desde: '2021-01-01', hasta: '', cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' },
+    _f: { desde: '2021-01-01', hasta: '', cliente: '', familia: '', subfamilia: '', grupo: '', vendedor: '', entrega: '' },
     _anios: [],
     _mesSel: [],
     // FILTROS INDEPENDIENTES POR PESTANA: cada pestana recuerda SU seleccion de
@@ -77,6 +77,7 @@ App.registerModule('historico', {
                 <div class="hb-frow selects">
                     ${this._comboHtml('cliente', 'Buscar cliente...')}
                     ${this._comboHtml('familia', 'Buscar familia...')}
+                    ${this._comboHtml('subfamilia', 'Buscar subfamilia...')}
                     ${this._comboHtml('grupo', 'Buscar grupo...')}
                     ${this._comboHtml('vendedor', 'Buscar vendedor...')}
                     ${this._comboHtml('entrega', 'Buscar tipo entrega...')}
@@ -88,7 +89,7 @@ App.registerModule('historico', {
     },
 
     limpiar() {
-        this._f = { desde: this._f.desde, hasta: this._f.hasta, cliente: '', familia: '', grupo: '', vendedor: '', entrega: '' };
+        this._f = { desde: this._f.desde, hasta: this._f.hasta, cliente: '', familia: '', subfamilia: '', grupo: '', vendedor: '', entrega: '' };
         // 'Anular toda la seleccion' = volver al estado inicial: el ANO EN CURSO
         // marcado (no vacio), consistente con la apertura de cada pestana.
         this._anios = [this._anioDefault()];
@@ -120,7 +121,7 @@ App.registerModule('historico', {
                 // UNIFICAR valores que solo difieren en mayusculas/espacios:
                 // "CARLA ZUÑIGA", "Carla Zuñiga" y "CaROLINA JARA"/"Carolina Jara"
                 // son lo mismo - la etiqueta visible es la variante mas frecuente.
-                const campos = ['cliente', 'familia', 'grupo', 'vendedor', 'entrega'];
+                const campos = ['cliente', 'familia', 'subfamilia', 'grupo', 'vendedor', 'entrega'];
                 const canon = {};
                 for (const c of campos) canon[c] = {};
                 for (const it of listas.items) {
@@ -139,7 +140,11 @@ App.registerModule('historico', {
                 return (this._canon && this._canon[campo] && this._canon[campo][k]) ? this._canon[campo][k].etiqueta : v;
             };
             this._filas = (datos.filas || []).map(f => Object.assign({}, f, {
-                cliente: norm('cliente', f.cliente), familia: norm('familia', f.familia),
+                cliente: norm('cliente', f.cliente),
+                // OJO: en los datos 'familia' es la SUBFAMILIA (catalogo de codigos)
+                // y 'familia_padre' es la FAMILIA real (Configuracion > Familias)
+                familia: norm('subfamilia', f.familia),
+                familia_padre: norm('familia', f.familia_padre),
                 grupo: norm('grupo', f.grupo), vendedor: norm('vendedor', f.vendedor),
                 entrega: norm('entrega', f.entrega)
             }));
@@ -258,7 +263,8 @@ App.registerModule('historico', {
     },
     _guardarFiltros() {
         this._fPorTab[this._tab] = {
-            cliente: this._f.cliente, familia: this._f.familia, grupo: this._f.grupo,
+            cliente: this._f.cliente, familia: this._f.familia, subfamilia: this._f.subfamilia,
+            grupo: this._f.grupo,
             vendedor: this._f.vendedor, entrega: this._f.entrega,
             anios: this._anios.slice(), mesSel: this._mesSel.slice()
         };
@@ -267,13 +273,14 @@ App.registerModule('historico', {
         const g = this._fPorTab[this._tab] || {};
         this._f.cliente = g.cliente || '';
         this._f.familia = g.familia || '';
+        this._f.subfamilia = g.subfamilia || '';
         this._f.grupo = g.grupo || '';
         this._f.vendedor = g.vendedor || '';
         this._f.entrega = g.entrega || '';
         this._anios = (g.anios || []).slice();
         this._mesSel = (g.mesSel || []).slice();
         // Reflejar los valores en los buscadores del panel
-        for (const c of ['cliente', 'familia', 'grupo', 'vendedor', 'entrega']) {
+        for (const c of ['cliente', 'familia', 'subfamilia', 'grupo', 'vendedor', 'entrega']) {
             const el = document.getElementById('hbC_' + c);
             if (el) el.value = this._f[c] || '';
         }
@@ -350,13 +357,25 @@ App.registerModule('historico', {
     // ---------- Datos filtrados (chips año/mes + texto de los buscadores) ----------
     // Los buscadores filtran por CONTIENEN en vivo: escribir 'panora' muestra
     // PANORAMA ACRISTALAMIENTOS, PANORAMA SA, etc. sin recargar nada.
+    // FAMILIA (real) + SUBFAMILIA (catalogo de codigos) en un solo check,
+    // reutilizado por todas las fuentes del Power BI.
+    _familiaOk(f) {
+        const contiene = (valor, filtro) => {
+            if (!filtro) return true;
+            return String(valor || '').toLowerCase().includes(String(filtro).toLowerCase());
+        };
+        return contiene(f.familia_padre || f.familia, this._f.familia)
+            && contiene(f.familia, this._f.subfamilia);
+    },
     _txtOk(f) {
         const contiene = (valor, filtro) => {
             if (!filtro) return true;
             return String(valor || '').toLowerCase().includes(String(filtro).toLowerCase());
         };
+        // FAMILIA = la real (Configuracion > Familias, via familia_padre).
+        // SUBFAMILIA = la del catalogo de codigos (campo 'familia' de los datos).
         return contiene(f.cliente, this._f.cliente)
-            && (contiene(f.familia, this._f.familia) || contiene(f.familia_padre, this._f.familia))
+            && this._familiaOk(f)
             && contiene(f.grupo, this._f.grupo)
             && contiene(f.vendedor, this._f.vendedor)
             && contiene(f.entrega, this._f.entrega);
@@ -706,7 +725,7 @@ App.registerModule('historico', {
             if (this._anios.length && !this._anios.includes(anio)) return false;
             if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
             if (!contiene(f.cliente, this._f.cliente)) return false;
-            if (!contiene(f.familia, this._f.familia) && !contiene(f.familia_padre, this._f.familia)) return false;
+            if (!this._familiaOk(f)) return false;
             if (!contiene(f.grupo, this._f.grupo)) return false;
             if (!contiene(f.vendedor, this._f.vendedor)) return false;
             if (!contiene(f.entrega, this._f.entrega)) return false;
@@ -775,7 +794,7 @@ App.registerModule('historico', {
         const fab = this._filtradas();
         const ped = ((this._ped && this._ped.filas) || []).filter(r => {
             if (!enAnioMes(r.mes)) return false;
-            return contiene(r.cliente, this._f.cliente) && contiene(r.familia, this._f.familia)
+            return contiene(r.cliente, this._f.cliente) && this._familiaOk(r)
                 && contiene(r.grupo, this._f.grupo) && contiene(r.vendedor, this._f.vendedor);
         });
         const mer = ((this._repos && this._repos.detalle) || []).filter(r => {
@@ -784,7 +803,8 @@ App.registerModule('historico', {
         });
         const rec = ((this._rec && this._rec.detalle) || []).filter(r => {
             if (!enAnioMes(r.mes)) return false;
-            return contiene(r.cliente, this._f.cliente) && contiene(r.vendedor, this._f.vendedor);
+            return contiene(r.cliente, this._f.cliente) && contiene(r.vendedor, this._f.vendedor)
+                && this._familiaOk(r);
         });
 
         // ---- Fabricado (partes de entrega) ----
@@ -843,7 +863,7 @@ App.registerModule('historico', {
         for (const f of ((this._ped && this._ped.filas) || [])) {
             if (mismoPeriodo && (f.mes || '').slice(0, 4) === anioPrev) {
                 if (!this._mesSel.length || this._mesSel.includes(Number((f.mes || '').slice(5, 7)))) {
-                    if (contiene(f.cliente, this._f.cliente) && contiene(f.familia, this._f.familia)
+                    if (contiene(f.cliente, this._f.cliente) && this._familiaOk(f)
                         && contiene(f.grupo, this._f.grupo) && contiene(f.vendedor, this._f.vendedor)) {
                         tonsIngPrev += Number(f.kilos || 0);
                     }
@@ -1213,7 +1233,7 @@ App.registerModule('historico', {
             // TODOS los filtros del panel aplican tambien a las mermas (antes el
             // valor mermado no cambiaba con familia/vendedor/entrega)
             if (!contiene(r.cliente, this._f.cliente)) return false;
-            if (!contiene(r.familia, this._f.familia)) return false;
+            if (!this._familiaOk(r)) return false;
             if (!contiene(r.grupo, this._f.grupo)) return false;
             if (!contiene(r.vendedor, this._f.vendedor)) return false;
             if (!contiene(r.entrega, this._f.entrega)) return false;
@@ -1468,7 +1488,7 @@ App.registerModule('historico', {
             if (!contiene(r.cliente, this._f.cliente)) return false;
             if (!contiene(r.vendedor, this._f.vendedor || this._pedF.vendedor)) return false;
             if (!contiene(r.tipo, this._pedF.tipo)) return false;
-            if (!contiene(r.familia, this._f.familia)) return false;
+            if (!this._familiaOk(r)) return false;
             if (this._pedF.grupo.length && !this._pedF.grupo.includes(this._normTxt(r.grupo || ''))) return false;
             return true;
         });
@@ -1746,6 +1766,7 @@ App.registerModule('historico', {
             if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
             if (!contiene(r.cliente, this._f.cliente)) return false;
             if (!contiene(r.vendedor, this._f.vendedor)) return false;
+            if (!this._familiaOk(r)) return false;
             if (!contiene(r.motivo, this._recF.motivo)) return false;
             if (!contiene(r.responsable_falla, this._recF.resp)) return false;
             if (this._recF.estado.length && !this._recF.estado.includes(this._normTxt(r.estado || ''))) return false;
