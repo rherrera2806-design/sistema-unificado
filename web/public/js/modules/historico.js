@@ -6,7 +6,7 @@
 // y distribucion por grupo.
 // ============================================================
 App.registerModule('historico', {
-    _tab: 'kpi',
+    _tab: 'general',
     _filas: [],
     _repos: null,
     _repoF: { est: [], causa: '', resp: '' },
@@ -44,8 +44,8 @@ App.registerModule('historico', {
         el.innerHTML = this._estilos() + `
             <div class="hb-hero">
                 <div>
-                    <h2 id="hbTitulo">Power BI · Fabricado</h2>
-                    <p>Partes de entrega de producto terminado a bodega · las 4 unidades fundamentales: und · kg · m² · ml</p>
+                    <h2 id="hbTitulo">Power BI · KPI General</h2>
+                    <p id="hbSub">Lo clave de las 5 pestañas · las 4 unidades fundamentales: und · kg · m² · ml</p>
                 </div>
                 <div class="hb-fecha-range">
                     <input type="date" id="hbDesde" value="${this._f.desde}" class="hb-input">
@@ -56,6 +56,7 @@ App.registerModule('historico', {
                 </div>
             </div>
             <div class="hb-tabs">
+                <button class="hb-tab ${this._tab === 'general' ? 'active' : ''}" data-tab="general" onclick="App.modules.historico.tab('general')">⭐ KPI General</button>
                 <button class="hb-tab ${this._tab === 'kpi' ? 'active' : ''}" data-tab="kpi" onclick="App.modules.historico.tab('kpi')">📊 Fabricado</button>
                 <button class="hb-tab ${this._tab === 'pedidos' ? 'active' : ''}" data-tab="pedidos" onclick="App.modules.historico.tab('pedidos')">🧾 Pedidos Ingresados</button>
                 <button class="hb-tab ${this._tab === 'comparativo' ? 'active' : ''}" data-tab="comparativo" onclick="App.modules.historico.tab('comparativo')">📈 Comparativo por Año</button>
@@ -140,6 +141,7 @@ App.registerModule('historico', {
             for (const k of Object.keys(datos.colores || {})) this._coloresGrupo[k.trim().toLowerCase()] = datos.colores[k];
             this._pintarFiltros();
             // Si la pestana activa tiene datos propios, recargarla con el nuevo rango
+            if (this._tab === 'general') { await this._cargarGeneral(); return; }
             if (this._tab === 'reposiciones') { await this._cargarRepos(); return; }
             if (this._tab === 'pedidos') { await this._cargarPedidos(); return; }
             if (this._tab === 'reclamos') { await this._cargarReclamos(); return; }
@@ -219,6 +221,7 @@ App.registerModule('historico', {
             this._pintarFiltros();
         }
         document.querySelectorAll('.hb-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+        if (t === 'general' && (!this._ped || !this._repos || !this._rec)) { this._cargarGeneral(); return; }
         if (t === 'reposiciones' && !this._repos) { this._cargarRepos(); return; }
         if (t === 'pedidos' && !this._ped) { this._cargarPedidos(); return; }
         if (t === 'reclamos' && !this._rec) { this._cargarReclamos(); return; }
@@ -246,6 +249,26 @@ App.registerModule('historico', {
         for (const c of ['cliente', 'familia', 'grupo', 'vendedor', 'entrega']) {
             const el = document.getElementById('hbC_' + c);
             if (el) el.value = this._f[c] || '';
+        }
+    },
+
+    // ---------- KPI General: carga las 4 fuentes en paralelo ----------
+    async _cargarGeneral() {
+        const body = document.getElementById('hbBody');
+        if (body) body.innerHTML = '<div class="hb-loading">Cargando indicadores generales...</div>';
+        const q = new URLSearchParams({ desde: this._f.desde || '', hasta: this._f.hasta || '' }).toString();
+        try {
+            const [ped, repos, rec] = await Promise.all([
+                this._ped ? Promise.resolve(null) : fetch('/api/historico/pedidos-ingresados?' + q).then(r => r.json()),
+                this._repos ? Promise.resolve(null) : fetch('/api/historico/reposiciones?' + q).then(r => r.json()),
+                this._rec ? Promise.resolve(null) : fetch('/api/historico/reclamos?' + q).then(r => r.json())
+            ]);
+            if (ped) this._ped = ped;
+            if (repos) this._repos = repos;
+            if (rec) this._rec = rec;
+            this._pintar();
+        } catch (e) {
+            if (body) body.innerHTML = '<div class="hb-loading" style="color:#dc2626">Error: ' + escText(e.message) + '</div>';
         }
     },
 
@@ -337,9 +360,19 @@ App.registerModule('historico', {
         const body = document.getElementById('hbBody');
         if (!body) return;
         // Titulo dinamico segun la pestana activa
-        const titulos = { kpi: 'Fabricado', pedidos: 'Pedidos Ingresados', comparativo: 'Comparativo por Año', reposiciones: 'Reposiciones Internas', reclamos: 'Reclamos y Devoluciones' };
+        const titulos = { general: 'KPI General', kpi: 'Fabricado', pedidos: 'Pedidos Ingresados', comparativo: 'Comparativo por Año', reposiciones: 'Reposiciones Internas', reclamos: 'Reclamos y Devoluciones' };
+        const subs = {
+            general: 'Lo clave de las 5 pestañas · las 4 unidades fundamentales: und · kg · m² · ml',
+            kpi: 'Partes de entrega de producto terminado a bodega · las 4 unidades fundamentales: und · kg · m² · ml',
+            pedidos: 'Ingresos SAP (FIngreso) · venta entregada vs ingresada',
+            comparativo: 'Producción año por año · las 4 unidades fundamentales: und · kg · m² · ml',
+            reposiciones: 'Mermas y reposiciones internas · valorizadas con precios SAP',
+            reclamos: 'Reclamos y devoluciones · valorizados con precios SAP'
+        };
         const tit = document.getElementById('hbTitulo');
-        if (tit) tit.textContent = 'Power BI · ' + (titulos[this._tab] || 'Fabricado');
+        if (tit) tit.textContent = 'Power BI · ' + (titulos[this._tab] || 'KPI General');
+        const sub = document.getElementById('hbSub');
+        if (sub) sub.textContent = subs[this._tab] || subs.general;
         const filas = this._filtradas();
         // Los filtros propios de la pestana Reposiciones se pintan DENTRO del
         // panel de filtros (antes quedaban colgando debajo como un bloque suelto)
@@ -349,7 +382,12 @@ App.registerModule('historico', {
                 : (this._tab === 'pedidos' && this._ped) ? this._pedExtraHtml()
                 : (this._tab === 'reclamos' && this._rec) ? this._recExtraHtml() : '';
         }
-        if (!filas.length && this._tab !== 'reposiciones') { body.innerHTML = '<div class="hb-loading">Sin datos con los filtros seleccionados</div>'; return; }
+        if (!filas.length && this._tab !== 'reposiciones' && this._tab !== 'general') { body.innerHTML = '<div class="hb-loading">Sin datos con los filtros seleccionados</div>'; return; }
+        if (this._tab === 'general') {
+            if (!this._ped || !this._repos || !this._rec) { this._cargarGeneral(); return; }
+            body.innerHTML = this._pintarGeneral();
+            return;
+        }
         if (this._tab === 'comparativo') { body.innerHTML = this._pintarComparativo(filas); return; }
         if (this._tab === 'reposiciones') {
             if (!this._repos) { this._cargarRepos(); return; }
@@ -691,6 +729,198 @@ App.registerModule('historico', {
     _metricaVal(f) {
         return this._metrica === 'kilos' ? Number(f.kilos || 0) / 1000 : Number(f[this._metrica] || 0);
     },
+    // ============================================================
+    // KPI GENERAL: lo clave de las 5 pestanas en una sola vista.
+    // Fabricado + Pedidos SAP + Mermas + Reclamos. Reglas del sistema:
+    // valor SIEMPRE desde sap_precios, pedidos por FIngreso SAP y lo
+    // RECHAZADO no se valora. Sin desgloses: eso vive en cada pestana.
+    // ============================================================
+    _pintarGeneral() {
+        const contiene = (v, f) => !f || String(v || '').toLowerCase().includes(String(f).toLowerCase());
+        const enAnioMes = fr => {
+            const s = String(fr || '');
+            const anio = s.slice(0, 4), mes = Number(s.slice(5, 7));
+            if (this._anios.length && !this._anios.includes(anio)) return false;
+            if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
+            return true;
+        };
+        // Fuentes con SOLO los filtros del panel (sin los extras de cada pestana)
+        const fab = this._filtradas();
+        const ped = ((this._ped && this._ped.filas) || []).filter(r => {
+            if (!enAnioMes(r.mes)) return false;
+            return contiene(r.cliente, this._f.cliente) && contiene(r.familia, this._f.familia)
+                && contiene(r.grupo, this._f.grupo) && contiene(r.vendedor, this._f.vendedor);
+        });
+        const mer = ((this._repos && this._repos.det) || []).filter(r => {
+            if (!enAnioMes(r.fecha)) return false;
+            return this._txtOk(r);
+        });
+        const rec = ((this._rec && this._rec.detalle) || []).filter(r => {
+            if (!enAnioMes(r.mes)) return false;
+            return contiene(r.cliente, this._f.cliente) && contiene(r.vendedor, this._f.vendedor);
+        });
+
+        // ---- Fabricado (partes de entrega) ----
+        const totF = { un: 0, kg: 0, m2: 0, ml: 0, valor: 0 };
+        for (const f of fab) {
+            totF.un += Number(f.unidades || 0); totF.kg += Number(f.kilos || 0);
+            totF.m2 += Number(f.m2 || 0); totF.ml += Number(f.ml || 0); totF.valor += Number(f.valor || 0);
+        }
+        const mesesF = new Set(fab.map(f => f.mes)).size || 1;
+        const tonsFab = totF.kg / 1000;
+        // ---- Pedidos (FIngreso SAP) ----
+        const totP = { kg: 0, ent: 0, valor: 0 };
+        const ovs = new Set();
+        for (const f of ped) {
+            totP.kg += Number(f.kilos || 0); totP.ent += Number(f.ent_kg || 0);
+            totP.valor += Number(f.valor || 0);
+            if (f.pedido) ovs.add(String(f.pedido));
+        }
+        const tonsIng = totP.kg / 1000;
+        const tonsPend = Math.max((totP.kg - totP.ent) / 1000, 0);
+        const pctCumpl = totP.kg > 0 ? (totP.ent / totP.kg) * 100 : 0;
+        // ---- Mermas ----
+        let kgMer = 0, valMer = 0;
+        for (const r of mer) {
+            kgMer += Number(r.kilos_merma || 0);
+            if (r.valor != null) valMer += Number(r.valor || 0);
+        }
+        const pctMerma = tonsFab * 1000 > 0 && kgMer > 0 ? (kgMer / (tonsFab * 1000)) * 100 : null;
+        // ---- Reclamos (valorizados con sap_precios, rechazados = 0) ----
+        let costoRec = 0, resueltos = 0;
+        const resol = { fab: 0, repro: 0, rech: 0 };
+        for (const r of rec) {
+            costoRec += this._recUnidades(r).costo;
+            if (/final|resuel|cerrad/i.test(String(r.estado || ''))) resueltos++;
+            const res = String(r.resolucion || '').toLowerCase();
+            if (res.includes('fabric')) resol.fab++;
+            else if (res.includes('repro')) resol.repro++;
+            else if (res.includes('rechaz')) resol.rech++;
+        }
+        const pctRes = rec.length ? (resueltos / rec.length) * 100 : 0;
+
+        // ---- Variaciones vs ano pasado (mismo periodo) ----
+        const anioSel = this._anios.length
+            ? [...this._anios].sort().slice(-1)[0]
+            : (this._filas.map(f => (f.mes || '').slice(0, 4)).sort().slice(-1)[0] || '');
+        const anioPrev = String(Number(anioSel) - 1);
+        const mismoPeriodo = this._anios.length <= 1 && anioSel && Number(anioSel) > 0;
+        let tonsFabPrev = 0, tonsIngPrev = 0, recPrev = 0, dias = 0;
+        for (const f of this._filas) {
+            if (!mismoPeriodo || (f.mes || '').slice(0, 4) !== anioPrev) continue;
+            if (this._mesSel.length && !this._mesSel.includes(Number((f.mes || '').slice(5, 7)))) continue;
+            if (!this._txtOk(f)) continue;
+            tonsFabPrev += Number(f.kilos || 0);
+        }
+        tonsFabPrev /= 1000;
+        for (const f of ((this._ped && this._ped.filas) || [])) {
+            if (mismoPeriodo && (f.mes || '').slice(0, 4) === anioPrev) {
+                if (!this._mesSel.length || this._mesSel.includes(Number((f.mes || '').slice(5, 7)))) {
+                    if (contiene(f.cliente, this._f.cliente) && contiene(f.familia, this._f.familia)
+                        && contiene(f.grupo, this._f.grupo) && contiene(f.vendedor, this._f.vendedor)) {
+                        tonsIngPrev += Number(f.kilos || 0);
+                    }
+                }
+            }
+        }
+        tonsIngPrev /= 1000;
+        for (const r of ((this._rec && this._rec.detalle) || [])) {
+            if (!mismoPeriodo || (r.mes || '').slice(0, 4) !== anioPrev) continue;
+            if (this._mesSel.length && !this._mesSel.includes(Number((r.mes || '').slice(5, 7)))) continue;
+            if (!contiene(r.cliente, this._f.cliente) || !contiene(r.vendedor, this._f.vendedor)) continue;
+            recPrev++;
+        }
+        for (const d of ((this._ped && this._ped.dias_por_mes) || [])) {
+            if (!enAnioMes(d.mes)) continue;
+            dias += Number(d.dias || 0);
+        }
+        const promDia = dias > 0 ? tonsIng / dias : 0;
+        const mesesPed = [...new Set(ped.map(f => f.mes))].sort();
+        const ultMes = mesesPed[mesesPed.length - 1] || '';
+        const diasDelMes = ultMes ? new Date(Number(ultMes.slice(0, 4)), Number(ultMes.slice(5, 7)), 0).getDate() : 30;
+        const proyectada = promDia * diasDelMes;
+        const varFab = tonsFabPrev > 0 ? ((tonsFab - tonsFabPrev) / tonsFabPrev) * 100 : null;
+        const varIng = tonsIngPrev > 0 ? ((tonsIng - tonsIngPrev) / tonsIngPrev) * 100 : null;
+        const varRec = recPrev > 0 ? ((rec.length - recPrev) / recPrev) * 100 : null;
+
+        return `
+            <div class="rq-blocks auto">
+                ${this._rqCard('🏭', 'azul', '¿Cuánto fabricamos?', this._num(tonsFab, 1) + ' <small>t</small>', [
+                    varFab != null ? `<span class="rq-chip ${varFab >= 0 ? 'g' : 'r'}"><b>${this._num(Math.abs(varFab), 1)}% ${varFab >= 0 ? '↑' : '↓'}</b> vs año pasado</span>` : '',
+                    `<span class="rq-chip"><b>${this._num(tonsFab / mesesF, 1)}</b> t promedio/mes</span>`,
+                    `<span class="rq-chip"><b>${this._num(totF.un, 0)}</b> un · <b>${this._num(totF.kg, 0)}</b> kg · <b>${this._num(totF.m2, 0)}</b> M² · <b>${this._num(totF.ml, 0)}</b> ml</span>`
+                ])}
+                ${this._rqCard('💵', 'verde', '¿Cuánto vale?', '$' + this._num(totF.valor, 0), [
+                    `<span class="rq-chip"><b>$${this._num(tonsFab > 0 ? totF.valor / tonsFab : 0, 0)}</b> valor por tonelada ($/t)</span>`
+                ])}
+                ${this._rqCard('📥', 'morado', '¿Cuánto se ingresó?', this._num(tonsIng, 1) + ' <small>t</small>', [
+                    varIng != null ? `<span class="rq-chip ${varIng >= 0 ? 'g' : 'r'}"><b>${this._num(Math.abs(varIng), 1)}% ${varIng >= 0 ? '↑' : '↓'}</b> vs año pasado</span>` : '',
+                    `<span class="rq-chip"><b>${this._num(proyectada, 1)}</b> t venta proyectada al cierre</span>`
+                ])}
+                ${this._rqCard('📦', 'naranja', '¿Qué queda por entregar?', this._num(tonsPend, 1) + ' <small>t</small>', [
+                    `<span class="rq-chip ${pctCumpl >= 95 ? 'g' : pctCumpl >= 80 ? 'a' : 'r'}"><b>${this._num(pctCumpl, 1)}%</b> cumplimiento (entregado ÷ ingresado)</span>`,
+                    `<span class="rq-chip"><b>${this._num(ovs.size, 0)}</b> pedidos (OVs)</span>`
+                ])}
+            </div>
+            <div class="rq-blocks auto">
+                ${this._rqCard('⚖', 'rojo', 'Merma', pctMerma != null ? this._num(pctMerma, 2) + '<small>% del fabricado</small>' : '-', [
+                    `<span class="rq-chip r"><b>${this._num(kgMer, 0)}</b> kg mermados</span>`,
+                    `<span class="rq-chip"><b>$${this._num(valMer, 0)}</b> valor mermado</span>`
+                ])}
+                ${this._rqCard('🛎', 'naranja', 'Reclamos', this._num(rec.length, 0) + ' <small>en el periodo</small>', [
+                    `<span class="rq-chip a"><b>$${this._num(costoRec, 0)}</b> costo valorizado</span>`,
+                    varRec != null ? `<span class="rq-chip ${varRec <= 0 ? 'g' : 'r'}"><b>${this._num(Math.abs(varRec), 1)}% ${varRec >= 0 ? '↑' : '↓'}</b> vs año pasado</span>` : ''
+                ])}
+                ${this._rqCard('✅', 'verde', 'Resolución', this._num(pctRes, 0) + '<small>% resuelto</small>', [
+                    `<span class="rq-chip g"><b>${this._num(resol.fab, 0)}</b> fabricación nueva</span>`,
+                    `<span class="rq-chip a"><b>${this._num(resol.repro, 0)}</b> reproceso</span>`,
+                    `<span class="rq-chip r"><b>${this._num(resol.rech, 0)}</b> rechazadas</span>`
+                ])}
+            </div>
+            ${this._graficoProdVsIng(fab, ped)}`;
+    },
+
+    // ---------- Grafico estrategico: Produccion vs Ingresos por mes ----------
+    _graficoProdVsIng(fab, ped) {
+        const fabMes = {}, pedMes = {};
+        for (const f of fab) fabMes[f.mes] = (fabMes[f.mes] || 0) + Number(f.kilos || 0) / 1000;
+        for (const f of ped) pedMes[f.mes] = (pedMes[f.mes] || 0) + Number(f.kilos || 0) / 1000;
+        const meses = [...new Set([...Object.keys(fabMes), ...Object.keys(pedMes)])].sort();
+        if (!meses.length) return '';
+        const W = 980, H = 320, padL = 52, padR = 24, padT = 26, padB = 42;
+        const maxV = Math.max(...meses.map(m => Math.max(fabMes[m] || 0, pedMes[m] || 0)), 1);
+        const px = i => padL + (meses.length > 1 ? (i / (meses.length - 1)) * (W - padL - padR) : (W - padL - padR) / 2);
+        const py = v => padT + (1 - v / maxV) * (H - padT - padB);
+        const linea = (mapa, color) => {
+            const pts = meses.map((m, i) => [px(i), py(mapa[m] || 0)]);
+            return `<polyline points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}" fill="none" stroke="${color}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`
+                + pts.map((p, i) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4.5" fill="${color}"><title>${escText(meses[i])}: ${this._num(mapa[meses[i]] || 0, 1)} t</title></circle>`).join('')
+                + pts.map((p, i) => `<text x="${p[0].toFixed(1)}" y="${(p[1] - 11).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${color}">${this._numCorto(mapa[meses[i]] || 0)}</text>`).join('');
+        };
+        return `
+            <div class="hb-card">
+                <div class="hb-card-head">
+                    <span class="hb-card-title">Producción vs Ingresos por mes · Tons</span>
+                    <div class="hb-chips">
+                        <span class="hb-chip on" style="background:#1e3a8a;border-color:#1e3a8a;cursor:default">Producción (bodega)</span>
+                        <span class="hb-chip on" style="background:#22c55e;border-color:#22c55e;cursor:default">Ingresos (SAP)</span>
+                    </div>
+                </div>
+                <div class="hb-chart">
+                    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;font-family:inherit">
+                        ${[0, 0.25, 0.5, 0.75, 1].map(p => {
+                            const y = padT + p * (H - padT - padB);
+                            return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>`
+                                + `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#94a3b8">${this._numCorto(maxV * (1 - p))}</text>`;
+                        }).join('')}
+                        ${meses.map((m, i) => `<text x="${px(i)}" y="${H - 14}" text-anchor="middle" font-size="10" fill="#64748b">${escText(m.slice(5) + '/' + m.slice(2, 4))}</text>`).join('')}
+                        ${linea(fabMes, '#1e3a8a')}
+                        ${linea(pedMes, '#22c55e')}
+                    </svg>
+                </div>
+            </div>`;
+    },
+
     _pintarComparativo(filas) {
         // Resumen del periodo comparado: mismas cartas estilo Reclamos
         const tot = { unidades: 0, kilos: 0, m2: 0, ml: 0, valor: 0 };
