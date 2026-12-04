@@ -826,18 +826,25 @@ App.registerModule('historico', {
         const tonsIng = totP.kg / 1000;
         const tonsPend = Math.max((totP.kg - totP.ent) / 1000, 0);
         const pctCumpl = totP.kg > 0 ? (totP.ent / totP.kg) * 100 : 0;
-        // ---- Mermas ----
-        let kgMer = 0, valMer = 0;
+        // ---- Mermas internas de planta (reposiciones) ----
+        let kgMer = 0, valMer = 0, unMer = 0;
         for (const r of mer) {
             kgMer += Number(r.kilos_merma || 0);
+            unMer += Number(r.cantidad || 0);
             if (r.valor != null) valMer += Number(r.valor || 0);
         }
-        const pctMerma = tonsFab * 1000 > 0 && kgMer > 0 ? (kgMer / (tonsFab * 1000)) * 100 : null;
-        // ---- Reclamos (valorizados con sap_precios, rechazados = 0) ----
-        let costoRec = 0, resueltos = 0;
+        const tonsMerInt = kgMer / 1000;
+        // % en TONELADAS: toneladas mermadas / toneladas fabricadas
+        const pctMerma = tonsFab > 0 && tonsMerInt > 0 ? (tonsMerInt / tonsFab) * 100 : null;
+        // ---- Reclamos y DEVOLUCIONES (valorizados con sap_precios) ----
+        // Lo RECHAZADO no es perdida (no hay perdida): se excluye de la merma
+        // total, igual que su valorizacion.
+        let costoRec = 0, resueltos = 0, kgDev = 0, unDev = 0;
         const resol = { fab: 0, repro: 0, rech: 0 };
         for (const r of rec) {
-            costoRec += this._recUnidades(r).costo;
+            const u = this._recUnidades(r);
+            costoRec += u.costo;
+            if (!/rechaz/i.test(String(r.resolucion || ''))) { kgDev += u.kg; unDev += u.un; }
             if (/final|resuel|cerrad/i.test(String(r.estado || ''))) resueltos++;
             const res = String(r.resolucion || '').toLowerCase();
             if (res.includes('fabric')) resol.fab++;
@@ -845,6 +852,12 @@ App.registerModule('historico', {
             else if (res.includes('rechaz')) resol.rech++;
         }
         const pctRes = rec.length ? (resueltos / rec.length) * 100 : 0;
+        // ---- Merma TOTAL = reposiciones internas + devoluciones, valorizada ----
+        const tonsDev = kgDev / 1000;
+        const tonsMerTot = tonsMerInt + tonsDev;
+        const valMerTot = valMer + costoRec;
+        const unMerTot = unMer + unDev;
+        const pctMerTot = tonsFab > 0 && tonsMerTot > 0 ? (tonsMerTot / tonsFab) * 100 : null;
 
         // ---- Variaciones vs ano pasado (mismo periodo) ----
         const anioSel = this._anios.length
@@ -910,9 +923,15 @@ App.registerModule('historico', {
                 ])}
             </div>
             <div class="rq-blocks auto">
-                ${this._rqCard('⚖', 'rojo', 'Merma', pctMerma != null ? this._num(pctMerma, 2) + '<small>% del fabricado</small>' : '-', [
+                ${this._rqCard('⚖', 'rojo', 'Merma interna planta', pctMerma != null ? this._num(pctMerma, 2) + '<small>% del fabricado</small>' : '-', [
                     `<span class="rq-chip r"><b>${this._num(kgMer, 0)}</b> kg mermados</span>`,
-                    `<span class="rq-chip"><b>$${this._num(valMer, 0)}</b> valor mermado</span>`
+                    `<span class="rq-chip"><b>$${this._num(valMer, 0)}</b> valor mermado</span>`,
+                    `<span class="rq-chip"><b>${this._num(unMer, 0)}</b> un mermadas</span>`
+                ])}
+                ${this._rqCard('🗑', 'rojo', 'Merma total', '$' + this._num(valMerTot, 0) + ' <small>valorizada</small>', [
+                    `<span class="rq-chip r"><b>${this._num(pctMerTot, 2)}%</b> del fabricado (en toneladas)</span>`,
+                    `<span class="rq-chip"><b>${this._num(tonsMerTot, 1)}</b> t · <b>${this._num(unMerTot, 0)}</b> un</span>`,
+                    `<span class="rq-chip"><b>${this._num(kgMer, 0)}</b> kg internos + <b>${this._num(kgDev, 0)}</b> kg devoluciones</span>`
                 ])}
                 ${this._rqCard('🛎', 'naranja', 'Reclamos', this._num(rec.length, 0) + ' <small>en el periodo</small>', [
                     `<span class="rq-chip a"><b>$${this._num(costoRec, 0)}</b> costo valorizado</span>`,
