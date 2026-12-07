@@ -44,15 +44,15 @@ App.registerModule('prod_codigos', {
                     <p>Catálogo maestro de códigos SAP · Grupo, Familia, Bloque de Tela</p>
                 </div>
                 ${(perm.crear || perm.ver) ? `<div class="pc-hero-actions">
-                    ${perm.crear ? `<button class="pc-hbtn" onclick="App.modules.prod_codigos.importarExcel()">⬆ Importar</button>` : ''}
-                    ${perm.crear ? `<button class="pc-hbtn" onclick="App.modules.prod_codigos.showPlanosMasivos()">📎 Planos masivos</button>` : ''}
-                    <button class="pc-hbtn" onclick="App.modules.prod_codigos.exportarExcel()">⬇ Exportar</button>
-                    ${perm.crear ? `<button class="pc-hbtn solid" onclick="App.modules.prod_codigos.showCreateModal()">＋ Nuevo Código</button>` : ''}
+                    ${perm.crear ? `<button class="pc-hbtn" onclick="App.modules.prod_codigos.importarExcel()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Importar</button>` : ''}
+                    ${perm.crear ? `<button class="pc-hbtn" onclick="App.modules.prod_codigos.showPlanosMasivos()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>Planos masivos</button>` : ''}
+                    <button class="pc-hbtn" onclick="App.modules.prod_codigos.exportarExcel()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Exportar</button>
+                    ${perm.crear ? `<button class="pc-hbtn solid" onclick="App.modules.prod_codigos.showCreateModal()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Nuevo código</button>` : ''}
                     ${perm.admin ? `
                     <div class="pc-mant">
-                        <button class="pc-hbtn ghost-danger" onclick="App.modules.prod_codigos.toggleMant(event)">⚠ Zona de mantenimiento</button>
+                        <button class="pc-hbtn more" title="Más acciones" onclick="App.modules.prod_codigos.toggleMant(event)"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
                         <div class="pc-mant-drop" id="pcMantDrop">
-                            <div class="it danger" onclick="App.modules.prod_codigos.deleteAll()">🗑 Limpiar Todo (eliminar todos los códigos)</div>
+                            <div class="it danger" onclick="App.modules.prod_codigos.deleteAll()"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>Limpiar todos los códigos</div>
                         </div>
                     </div>` : ''}
                 </div>` : ''}
@@ -1032,11 +1032,13 @@ App.registerModule('prod_codigos', {
             .pc-hero h2{color:#fff;font-size:20px;font-weight:700;margin:0}
             .pc-hero p{color:rgba(255,255,255,.62);font-size:11px;margin:4px 0 0}
             .pc-hero-actions{margin-left:auto;display:flex;gap:8px;align-items:center}
-            .pc-hbtn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;cursor:pointer;font-size:11px;font-weight:600;white-space:nowrap}
-            .pc-hbtn:hover{background:rgba(255,255,255,.2)}
-            .pc-hbtn.solid{background:#fff;color:#1e3a5f;border-color:#fff}
-            .pc-hbtn.solid:hover{background:#e8eefb}
-            .pc-hbtn.ghost-danger{border-color:rgba(248,113,113,.5);color:#fca5a5}
+            .pc-hbtn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 14px;border-radius:9px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;cursor:pointer;font-size:11.5px;font-weight:600;white-space:nowrap;transition:background .15s ease,border-color .15s ease,transform .05s ease}
+            .pc-hbtn:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.38)}
+            .pc-hbtn:active{transform:translateY(1px)}
+            .pc-hbtn:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}
+            .pc-hbtn.solid{background:#fff;color:#1e3a5f;border-color:#fff;box-shadow:0 2px 12px rgba(15,23,42,.22)}
+            .pc-hbtn.solid:hover{background:#e8eefb;border-color:#e8eefb}
+            .pc-hbtn.more{width:36px;padding:0;justify-content:center}
             .pc-mant{position:relative}
             .pc-mant-drop{display:none;position:absolute;right:0;top:110%;background:#fff;border:1px solid #e4e9f0;border-radius:10px;box-shadow:0 12px 32px rgba(15,23,42,.16);min-width:250px;padding:5px;z-index:60}
             .pc-mant-drop .it{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap}

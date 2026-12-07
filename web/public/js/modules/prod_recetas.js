@@ -63,11 +63,13 @@ App.registerModule('prod_recetas', {
                 .rec-hero h2{color:#fff;font-size:20px;font-weight:700;margin:0}
                 .rec-hero p{color:rgba(255,255,255,.62);font-size:11px;margin:4px 0 0}
                 .rec-hero-actions{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-                .rec-hbtn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;cursor:pointer;font-size:11px;font-weight:600;white-space:nowrap}
-                .rec-hbtn:hover{background:rgba(255,255,255,.2)}
-                .rec-hbtn.solid{background:#fff;color:#1e3a5f;border-color:#fff}
-                .rec-hbtn.solid:hover{background:#e8eefb}
-                .rec-hbtn.ghost-danger{border-color:rgba(248,113,113,.5);color:#fca5a5}
+                .rec-hbtn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 14px;border-radius:9px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;cursor:pointer;font-size:11.5px;font-weight:600;white-space:nowrap;transition:background .15s ease,border-color .15s ease,transform .05s ease}
+                .rec-hbtn:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.38)}
+                .rec-hbtn:active{transform:translateY(1px)}
+                .rec-hbtn:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}
+                .rec-hbtn.solid{background:#fff;color:#1e3a5f;border-color:#fff;box-shadow:0 2px 12px rgba(15,23,42,.22)}
+                .rec-hbtn.solid:hover{background:#e8eefb;border-color:#e8eefb}
+                .rec-hbtn.more{width:36px;padding:0;justify-content:center}
                 .rec-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:14px}
                 .rec-kpi{background:#fff;border:1px solid #e4e9f0;border-radius:12px;padding:13px 16px}
                 .rec-kpi .k{font-size:10px;font-weight:600;letter-spacing:.7px;text-transform:uppercase;color:#8494a8}
@@ -98,6 +100,7 @@ App.registerModule('prod_recetas', {
                     .rec-hero h2{font-size:15px}
                     .rec-hero-actions{margin-left:0;width:100%}
                     .rec-hbtn{flex:1;justify-content:center}
+                    .rec-hbtn.more{flex:0 0 36px}
                     .rec-kpis{grid-template-columns:1fr;gap:8px}
                     .rec-kpi .v{font-size:15px}
                     .rec-toolbar{flex-direction:column;align-items:stretch}
@@ -114,18 +117,18 @@ App.registerModule('prod_recetas', {
                     </div>
                     ${perm.crear ? `<div class="rec-hero-actions">
                         <button class="rec-hbtn" onclick="App.modules.prod_recetas.exportarExcel()" title="Descarga TODAS las recetas en Excel para editarlas en masa y volver a importar">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                             Exportar
                         </button>
                         <button class="rec-hbtn" onclick="App.modules.prod_recetas.showImportModal()">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                             Importar
                         </button>
                         <button class="rec-hbtn solid" onclick="App.modules.prod_recetas.showCreateModal()">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                             Nueva Receta
                         </button>
-                        ${perm.admin ? `<div class="rec-amenu"><button class="rec-hbtn ghost-danger" onclick="App.modules.prod_recetas.toggleAcciones(event)">⚠ Zona de mantenimiento ▾</button><div class="rec-amenu-drop"><div class="it danger" onclick="App.modules.prod_recetas.deleteAll()">🗑 Limpiar Todo (eliminar todas las recetas)</div></div></div>` : ''}
+                        ${perm.admin ? `<div class="rec-amenu"><button class="rec-hbtn more" title="Más acciones" onclick="App.modules.prod_recetas.toggleAcciones(event)"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button><div class="rec-amenu-drop"><div class="it danger" onclick="App.modules.prod_recetas.deleteAll()"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>Limpiar todas las recetas</div></div></div>` : ''}
                     </div>` : ''}
                 </div>
 
