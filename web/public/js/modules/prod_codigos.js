@@ -144,8 +144,9 @@ App.registerModule('prod_codigos', {
                     <div class="pc-modal-head"><h3>Planos masivos (PDF / imágenes)</h3><button class="pc-x" onclick="App.modules.prod_codigos.hidePlanosMasivos()">✕</button></div>
                     <div class="pc-modal-body">
                         <div class="pc-info" style="margin-bottom:10px">
-                            <strong>Cómo se asignan:</strong> el nombre del archivo debe ser el número del código SAP.
-                            Ej: <b>4403.pdf</b> se asigna al código <b>V4403</b> (la V inicial da lo mismo). También acepta imágenes (PNG, JPG, WEBP).
+                            <strong>Cómo se asignan:</strong> se comparan solo los códigos SAP que <b>empiezan con V</b> (Carroceros) con el número del archivo.
+                            Ej: <b>4403.pdf</b> → <b>V4403</b>. El número se toma del inicio del nombre aunque tenga texto extra
+                            (<b>1517 serigrafía.pdf</b> → V1517 · <b>1595 (1).pdf</b> → V1595). También acepta imágenes (PNG, JPG, WEBP).
                         </div>
                         <div class="pc-drop" id="codPlanosDrop" onclick="document.getElementById('codPlanosFiles').click()" ondragover="event.preventDefault();this.style.borderColor='#3b82f6'" ondragleave="this.style.borderColor=''" ondrop="event.preventDefault();this.style.borderColor='';App.modules.prod_codigos.onPlanosDrop(event)">
                             <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -516,21 +517,40 @@ App.registerModule('prod_codigos', {
 
     hidePlanosMasivos() { document.getElementById('codPlanosModal').style.display = 'none'; },
 
-    // El nombre del archivo es el número del código: 4403.pdf -> V4403
+    // El nombre del archivo es el número del código V (Carroceros): 4403.pdf -> V4403
     _normPlano(s) {
         return String(s || '').replace(/^.*[\\/]/, '').replace(/\.(pdf|png|jpe?g|webp)$/i, '').trim().toUpperCase().replace(/\s+/g, '');
     },
 
-    _buscarCodigoParaPlano(nombre) {
+    // Clave numérica del plano: toma el número del inicio aunque tenga texto
+    // extra. Ej: "1517 serigrafía" -> 1517 · "1595 (1)" -> 1595 · "1134-8" -> 1134-8
+    _clavePlano(nombre) {
         const base = this._normPlano(nombre);
-        if (!base) return null;
-        const cods = this.codigos || [];
-        // 1) coincidencia exacta; 2) sin la V inicial (4403.pdf -> V4403)
-        let cod = cods.find(c => this._normPlano(c.codigo) === base);
-        if (cod) return cod;
-        const sinV = base.replace(/^V/, '');
-        cod = cods.find(c => this._normPlano(c.codigo).replace(/^V/, '') === sinV);
-        return cod || null;
+        const m = base.match(/^V?(\d+(?:-\d+)?)/);
+        return m ? m[1] : base.replace(/^V/, '');
+    },
+
+    // Solo se comparan los códigos SAP que EMPIEZAN CON V (Carroceros):
+    // V4403 <-> 4403.pdf. Así no se cruzan con códigos de otras familias
+    // con el mismo número (ej: el 1414 de Termopanel) y no hace falta mirar familias.
+    _buscarCodigoParaPlano(nombre) {
+        const clave = this._clavePlano(nombre);
+        if (!clave) return null;
+        const cods = (this.codigos || []).filter(c => /^v/i.test(String(c.codigo || '').trim()));
+        return cods.find(c => this._clavePlano(c.codigo) === clave) || null;
+    },
+
+    // Archivos por código ganando el nombre "puro": 1974.pdf gana a 1974 ANTIGUO.pdf
+    _planosPorCodigo() {
+        const porCod = new Map();
+        for (const p of (this._planosArchivos || [])) {
+            if (!p.cod) continue;
+            const k = String(p.cod.codigo).toLowerCase();
+            const puro = this._normPlano(p.file.name) === this._clavePlano(p.file.name);
+            const prev = porCod.get(k);
+            if (!prev || (puro && !prev.puro)) porCod.set(k, { ...p, puro });
+        }
+        return porCod;
     },
 
     // Nombre visible: dentro de una carpeta muestra la ruta relativa
@@ -582,7 +602,7 @@ App.registerModule('prod_codigos', {
                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
                     <span style="background:#dcfce7;color:#166534;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700">${ok.length} con código</span>
                     <span style="background:#fef2f2;color:#991b1b;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700">${sin.length} sin código</span>
-                    ${dupes ? `<span style="background:#fef3c7;color:#92400e;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700">${dupes} códigos con 2+ archivos (gana el último)</span>` : ''}
+                    ${dupes ? `<span style="background:#fef3c7;color:#92400e;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700">${dupes} códigos con 2+ archivos (gana el nombre puro, ej: 1974.pdf sobre 1974 ANTIGUO.pdf)</span>` : ''}
                     ${ignorados ? `<span style="background:#f1f5f9;color:#64748b;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700">${ignorados} ignorados (no son PDF/imagen)</span>` : ''}
                 </div>
                 <div style="max-height:220px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px">
@@ -606,10 +626,8 @@ App.registerModule('prod_codigos', {
 
     async subirPlanosMasivos() {
         if (this._planosSubiendo) { App.showAlert('Ya hay una carga de planos en curso, espera a que termine', 'danger'); return; }
-        // Por código gana el último archivo (si quedaron repetidos en la selección)
-        const porCod = new Map();
-        (this._planosArchivos || []).filter(p => p.cod).forEach(p => porCod.set(String(p.cod.codigo).toLowerCase(), p));
-        const lista = [...porCod.values()];
+        // Un archivo por código: gana el nombre "puro" (1974.pdf sobre 1974 ANTIGUO.pdf)
+        const lista = [...this._planosPorCodigo().values()];
         const btn = document.getElementById('codPlanosBtn');
         const prog = document.getElementById('codPlanosProg');
         if (!lista.length) return;
