@@ -1674,24 +1674,151 @@ App.registerModule('historico', {
                         ${meses.map(m => {
                             const d = porMes[m];
                             return `<div class="hb-bar-col">
-                                <div class="hb-bar-total">${this._numCorto(d.total)}</div>
+                                <div class="hb-bar-total" style="cursor:pointer" title="Ver los pedidos de ${porDia ? 'este día' : 'este mes'}" onclick="App.modules.historico.detallePedidos('${m}','')">${this._numCorto(d.total)}</div>
                                 <div class="hb-bar" style="height:${Math.max((d.total / max) * 100, 2)}%">
                                     ${grupos.map(g => {
                                         const v = d.porGrupo[g] || 0;
                                         if (!v) return '';
-                                        return `<div class="hb-seg" style="flex:${v};background:${this._col(g)}" title="${escText(g)}: ${this._num(v, 1)} ${etiqueta}"><span class="hb-seg-val" style="color:${this._textoSeg(this._col(g))}">${this._numCorto(v)}</span></div>`;
+                                        return `<div class="hb-seg" style="flex:${v};background:${this._col(g)};cursor:pointer" title="${escText(g)}: ${this._num(v, 1)} ${etiqueta} — pincha para ver los pedidos" onclick="App.modules.historico.detallePedidos('${m}','${String(g).replace(/'/g, "\\'")}')" onmouseover="this.style.filter='brightness(1.15)'" onmouseout="this.style.filter=''"><span class="hb-seg-val" style="color:${this._textoSeg(this._col(g))}">${this._numCorto(v)}</span></div>`;
                                     }).join('')}
                                 </div>
-                                <div class="hb-bar-lbl">${porDia ? escText(m.slice(8) + '/' + m.slice(5, 7)) : escText(m.slice(5) + '/' + m.slice(2, 4))}</div>
+                                <div class="hb-bar-lbl" style="cursor:pointer" title="Ver los pedidos de ${porDia ? 'este día' : 'este mes'}" onclick="App.modules.historico.detallePedidos('${m}','')">${porDia ? escText(m.slice(8) + '/' + m.slice(5, 7)) : escText(m.slice(5) + '/' + m.slice(2, 4))}</div>
                             </div>`;
                         }).join('')}
                     </div>
-                    <div class="hb-legend">${grupos.map(g => `<span class="hb-leg"><i style="background:${this._col(g)}"></i>${escText(g)}</span>`).join('')}</div>
+                    <div class="hb-legend">${grupos.map(g => `<span class="hb-leg" style="cursor:pointer" title="Ver todos los pedidos de ${escText(g)} en el periodo filtrado" onclick="App.modules.historico.detallePedidos('','${String(g).replace(/'/g, "\\'")}')"><i style="background:${this._col(g)}"></i>${escText(g)}</span>`).join('')}</div>
+                    <div style="font-size:9.5px;color:#94a3b8;margin-top:4px">Pincha un tramo de la barra (o un grupo en la leyenda) para ver qué pedidos lo componen</div>
                 </div>
             </div>`;
     },
     setPedVista(v) { this._pedVista = v; this._pintar(); },
     setPedMetrica(m) { this._pedMetrica = m; this._pintar(); },
+
+    // ---------- DETALLE: pedidos (OVs) que componen un tramo del grafico ----------
+    // clave = 'YYYY-MM-DD' (dia), 'YYYY-MM' (mes) o '' (todo el periodo);
+    // grupo = nombre del grupo o '' (todos).
+    detallePedidos(clave, grupo) {
+        let filas = this._pedFiltradas();
+        if (clave) filas = filas.filter(f => (clave.length > 7 ? (f.dia || f.mes) : f.mes) === clave);
+        if (grupo) filas = filas.filter(f => (f.grupo || 'Sin grupo') === grupo);
+        if (!filas.length) { App.showAlert('Sin pedidos para ese tramo con los filtros actuales', 'warning'); return; }
+        // Un pedido puede venir partido (por familia/cliente): se agrega por OV
+        const porOv = new Map();
+        for (const f of filas) {
+            const k = String(f.pedido || '-') + '|' + String(f.cliente || '');
+            let r = porOv.get(k);
+            if (!r) {
+                r = {
+                    pedido: f.pedido || '-', cliente: f.cliente || '', vendedor: f.vendedor || '',
+                    tipo: f.tipo || 'Normal', grupo: f.grupo || '', dia: f.dia || f.mes,
+                    familias: new Set(), un: 0, kg: 0, m2: 0, ml: 0, valor: 0, ent: 0
+                };
+                porOv.set(k, r);
+            }
+            const fam = (f.familia_padre && f.familia_padre !== 'Sin familia') ? f.familia_padre : (f.familia || '');
+            if (fam && fam !== 'Sin familia') r.familias.add(fam);
+            r.un += Number(f.unidades || 0); r.kg += Number(f.kilos || 0);
+            r.m2 += Number(f.m2 || 0); r.ml += Number(f.ml || 0);
+            r.valor += Number(f.valor || 0); r.ent += Number(f.ent_kg || 0);
+        }
+        const lista = [...porOv.values()].sort((a, b) => b.kg - a.kg);
+        this._ultDetalle = lista;
+        this._ultDetalleCtx = { clave, grupo };
+        const tit = (clave
+            ? (clave.length > 7 ? clave.split('-').reverse().join('/') : 'Mes ' + clave.slice(5) + '/' + clave.slice(0, 4))
+            : 'Todo el periodo') + (grupo ? ' · ' + grupo : '');
+        const tot = lista.reduce((a, r) => ({
+            un: a.un + r.un, kg: a.kg + r.kg, m2: a.m2 + r.m2, ml: a.ml + r.ml,
+            valor: a.valor + r.valor, ent: a.ent + r.ent
+        }), { un: 0, kg: 0, m2: 0, ml: 0, valor: 0, ent: 0 });
+        const th = 'text-align:left;padding:7px 8px;border-bottom:1px solid #e4e9f0;font-size:10px;letter-spacing:.5px;text-transform:uppercase;color:#8494a8;white-space:nowrap';
+        const td = 'padding:6px 8px;border-bottom:1px solid #f1f5f9';
+        let ov = document.getElementById('hbDetalleOverlay');
+        if (!ov) {
+            ov = document.createElement('div');
+            ov.id = 'hbDetalleOverlay';
+            ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:99;align-items:center;justify-content:center;background:rgba(15,23,42,.5);backdrop-filter:blur(4px)';
+            ov.addEventListener('click', () => { ov.style.display = 'none'; });
+            document.body.appendChild(ov);
+        }
+        ov.innerHTML = `
+            <div style="background:#fff;border-radius:16px;width:94%;max-width:1020px;max-height:86vh;overflow:auto;box-shadow:0 20px 60px rgba(15,23,42,.3)" onclick="event.stopPropagation()">
+                <div style="padding:16px 22px;border-bottom:1px solid #e4e9f0;display:flex;align-items:center;justify-content:space-between;gap:10px">
+                    <div>
+                        <h3 style="margin:0;font-size:15px;font-weight:700">Detalle de pedidos · ${escText(tit)}</h3>
+                        <div style="font-size:11px;color:#64748b;margin-top:2px">${this._num(lista.length, 0)} pedidos (OVs) · ${this._num(tot.kg / 1000, 1)} t · $${this._num(tot.valor, 0)} — con los filtros activos de la pestaña</div>
+                    </div>
+                    <button onclick="document.getElementById('hbDetalleOverlay').style.display='none'" style="width:28px;height:28px;border-radius:8px;border:none;background:#f1f5f9;color:#64748b;cursor:pointer">✕</button>
+                </div>
+                <div style="padding:14px 22px">
+                    <table style="width:100%;border-collapse:collapse;font-size:11.5px">
+                        <thead><tr>
+                            <th style="${th}">OV</th><th style="${th}">Fecha</th><th style="${th}">Cliente</th>
+                            <th style="${th}">Familia</th><th style="${th}">Tipo</th>
+                            <th style="${th};text-align:right">Un</th><th style="${th};text-align:right">Kg</th>
+                            <th style="${th};text-align:right">M²</th><th style="${th};text-align:right">ml</th>
+                            <th style="${th};text-align:right">Valor $</th><th style="${th};text-align:right">Entregado</th>
+                        </tr></thead>
+                        <tbody>
+                        ${lista.map(r => `<tr>
+                            <td style="${td};font-weight:700">${escText(r.pedido)}</td>
+                            <td style="${td};white-space:nowrap">${escText(String(r.dia || '').split('-').reverse().join('/'))}</td>
+                            <td style="${td}" title="${escText(r.cliente)}">${escText(r.cliente || '-')}</td>
+                            <td style="${td}">${escText([...r.familias].join(', ') || '-')}</td>
+                            <td style="${td}">${escText(r.tipo || '-')}</td>
+                            <td style="${td};text-align:right">${this._num(r.un, 0)}</td>
+                            <td style="${td};text-align:right"><b>${this._num(r.kg, 0)}</b></td>
+                            <td style="${td};text-align:right">${this._num(r.m2, 1)}</td>
+                            <td style="${td};text-align:right">${this._num(r.ml, 0)}</td>
+                            <td style="${td};text-align:right">${r.valor ? '$' + this._num(r.valor, 0) : '<span style="color:#cbd5e1">s/precio</span>'}</td>
+                            <td style="${td};text-align:right">${r.kg > 0 ? this._num((r.ent / r.kg) * 100, 0) + '%' : '-'}</td>
+                        </tr>`).join('')}
+                        <tr style="background:#f8fafc;font-weight:700">
+                            <td style="${td}">Total</td><td style="${td}"></td><td style="${td}"></td><td style="${td}"></td><td style="${td}"></td>
+                            <td style="${td};text-align:right">${this._num(tot.un, 0)}</td>
+                            <td style="${td};text-align:right">${this._num(tot.kg, 0)}</td>
+                            <td style="${td};text-align:right">${this._num(tot.m2, 1)}</td>
+                            <td style="${td};text-align:right">${this._num(tot.ml, 0)}</td>
+                            <td style="${td};text-align:right">$${this._num(tot.valor, 0)}</td>
+                            <td style="${td};text-align:right">${tot.kg > 0 ? this._num((tot.ent / tot.kg) * 100, 0) + '%' : '-'}</td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div style="padding:14px 22px 18px;display:flex;gap:8px;justify-content:flex-end;border-top:1px solid #e4e9f0">
+                    <button class="btn btn-outline" onclick="document.getElementById('hbDetalleOverlay').style.display='none'">Cerrar</button>
+                    <button class="btn btn-primary" onclick="App.modules.historico.exportarDetallePedidos()">⬇ Exportar Excel</button>
+                </div>
+            </div>`;
+        ov.style.display = 'flex';
+    },
+
+    exportarDetallePedidos() {
+        const lista = this._ultDetalle || [];
+        const XLSXLib = window.XLSX;
+        if (!lista.length) return;
+        if (!XLSXLib) { App.showAlert('Librería XLSX no cargada', 'danger'); return; }
+        const rows = lista.map(r => ({
+            'OV': r.pedido,
+            'Fecha': String(r.dia || ''),
+            'Cliente': r.cliente,
+            'Familia': [...r.familias].join(', '),
+            'Tipo venta': r.tipo,
+            'Vendedor': r.vendedor,
+            'Unidades': r.un,
+            'Kilos': Math.round(r.kg),
+            'M2': Math.round(r.m2 * 10) / 10,
+            'ml': Math.round(r.ml),
+            'Valor': Math.round(r.valor),
+            '% entregado': r.kg > 0 ? Math.round((r.ent / r.kg) * 100) : ''
+        }));
+        const ws = XLSXLib.utils.json_to_sheet(rows);
+        ws['!cols'] = [{ wch: 10 }, { wch: 11 }, { wch: 36 }, { wch: 20 }, { wch: 12 }, { wch: 18 }, { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 12 }, { wch: 10 }];
+        const wb = XLSXLib.utils.book_new();
+        XLSXLib.utils.book_append_sheet(wb, ws, 'Detalle pedidos');
+        const ctx = this._ultDetalleCtx || {};
+        XLSXLib.writeFile(wb, 'detalle_pedidos_' + (ctx.clave || 'periodo') + (ctx.grupo ? '_' + String(ctx.grupo).replace(/\s+/g, '_') : '') + '.xlsx');
+    },
 
     _tablaPedidos(titulo, filas, campoFn) {
         const mapa = {};
