@@ -115,10 +115,19 @@ const getOrdenes = async (opts = {}) => {
                     o.codigo_padre
                 )
             ELSE NULL END as nombre_codigo_padre,
-            (SELECT CASE WHEN mp.espesor_mm IS NOT NULL THEN mp.nombre || ' ' || CAST(CAST(mp.espesor_mm AS INT) AS VARCHAR) || 'mm'
-             ELSE COALESCE(mp.nombre, o.descripcion, '') END
-             FROM materias_primas mp
-             WHERE mp.codigo_mp = o.codigo_producto LIMIT 1) as nombre_mp,
+            COALESCE(
+                (SELECT CASE WHEN mp.espesor_mm IS NOT NULL THEN mp.nombre || ' ' || CAST(CAST(mp.espesor_mm AS INT) AS VARCHAR) || 'mm'
+                 ELSE mp.nombre END
+                 FROM materias_primas mp
+                 WHERE mp.codigo_mp = o.codigo_producto LIMIT 1),
+                -- Fallback: la MP de la RECETA BOM del codigo (antes las filas de
+                -- producto mostraban '-' aunque su codigo SI tuviera receta)
+                (SELECT STRING_AGG(mp2.codigo_mp || ' · ' ||
+                         CASE WHEN mp2.espesor_mm IS NOT NULL THEN mp2.nombre || ' ' || CAST(CAST(mp2.espesor_mm AS INT) AS VARCHAR) || 'mm'
+                              ELSE COALESCE(mp2.nombre, '') END, ' + ')
+                 FROM recetas_bom rb JOIN materias_primas mp2 ON mp2.id = rb.materia_prima_id
+                 WHERE LOWER(TRIM(rb.codigo_sap_padre)) = LOWER(TRIM(o.codigo_producto)))
+            ) as nombre_mp,
             (SELECT f.nombre_familia FROM familias_producto f WHERE f.id = o.familia_id) as familia_nombre,
             (SELECT em.nombre_estacion FROM cola_produccion_pasos cp
              JOIN estaciones_maestras em ON cp.estacion_id = em.id

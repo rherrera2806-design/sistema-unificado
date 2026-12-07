@@ -328,6 +328,10 @@ router.get('/api/historico/pedidos-ingresados', canView, async (req, res, next) 
                     ) ent ON TRUE
                     WHERE ($1::date IS NULL OR COALESCE(o.fecha_ingreso_sap, o.created_at)::date >= $1)
                       AND ($2::date IS NULL OR COALESCE(o.fecha_ingreso_sap, o.created_at)::date <= $2)
+                      -- Las filas de DESPIECE (es_compuesto) son la MP interna de
+                      -- un pedido ya contado como producto: NO son ventas y las
+                      -- contaban dos veces (el vidrio del pedido + su MP)
+                      AND COALESCE(o.es_compuesto, FALSE) = FALSE
                 )
                 SELECT mes, dia, pedido, grupo, vendedor, tipo, cliente, familia, familia_padre,
                        SUM(unidades)::int AS unidades,
@@ -344,6 +348,7 @@ router.get('/api/historico/pedidos-ingresados', canView, async (req, res, next) 
                 FROM produccion_ordenes
                 WHERE ($1::date IS NULL OR COALESCE(fecha_ingreso_sap, created_at)::date >= $1)
                   AND ($2::date IS NULL OR COALESCE(fecha_ingreso_sap, created_at)::date <= $2)
+                  AND COALESCE(es_compuesto, FALSE) = FALSE
                 GROUP BY 1 ORDER BY 1`, [desde, hasta]);
             await client.query('COMMIT');
             res.json({ filas: r.rows, dias_por_mes: dias.rows });
