@@ -7,6 +7,8 @@ const { query } = require('../config/database');
 // traza (o al revés). Antes el historial era un .catch(()=>{}) "fire and forget".
 const { transaction } = require('../config/dbPool');
 const { crudPerms, requireAdmin } = require('../middleware/permisos');
+// kg/m2 de los items SIEMPRE desde la orden (mismo criterio que las mermas)
+const { recalcularItemsDesdeOrden } = require('../services/reclamosItems');
 
 const MOD = 'reclamos';
 const perms = crudPerms(MOD);
@@ -939,7 +941,7 @@ router.post('/api/reclamos', perms.create, async (req, res, next) => {
         const fotos = validarFotos(d.fotos);
         if (!fotos.ok) return res.status(400).json({ error: fotos.error });
 
-        const itemsFinal = items.items || [];
+        const itemsFinal = await recalcularItemsDesdeOrden(numeroOrden.valor, items.items || []);
         const costoTotal = costoTotalDeItems(itemsFinal);
 
         // INSERT + fila 'Creación' del historial en la MISMA transacción
@@ -1018,7 +1020,7 @@ router.put('/api/reclamos/:id', perms.update, async (req, res, next) => {
         const cambios = {
             cliente: cliente.valor,
             numero_orden: numeroOrden.valor,
-            items: items.items,
+            items: items.items ? await recalcularItemsDesdeOrden(numeroOrden.valor, items.items) : undefined,
             descripcion: descripcion.valor,
             detalle_reclamo: detalle.valor,
             fotos: fotos.fotos,

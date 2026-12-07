@@ -1211,6 +1211,15 @@ const Reclamos = {
         const ctEl = document.getElementById('rcCostoTotal_' + idx);
         if (m2El) m2El.value = it.m2 || '';
         if (kgEl) kgEl.value = it.kg || '';
+        // Cordon de seguridad: el vidrio va entre 2 y 40 kg por m2 (1 mm de
+        // espesor = 2,5 kg/m2). Fuera de ese rango lo mas probable es un error
+        // de unidades al digitar (mm/cm/m). Si el item corresponde a una OV,
+        // el sistema igual recalcula kg y m2 desde la orden al guardar.
+        const ratio = it.m2 > 0 && it.kg > 0 ? it.kg / it.m2 : 0;
+        const raro = ratio > 0 && (ratio < 2 || ratio > 40);
+        const aviso = raro ? 'Revisa las unidades: el vidrio va entre 2 y 40 kg por m² (medidas en mm y espesor en mm)' : '';
+        if (m2El) { m2El.style.borderColor = raro ? '#dc2626' : ''; m2El.title = aviso; }
+        if (kgEl) { kgEl.style.borderColor = raro ? '#dc2626' : ''; kgEl.title = aviso; }
         if (ctEl) {
             const total = (it.valor_unitario || 0) * cantidad;
             ctEl.value = total ? this._fmtCLP(total) : '';
