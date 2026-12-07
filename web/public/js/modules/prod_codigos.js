@@ -68,7 +68,7 @@ App.registerModule('prod_codigos', {
             <div class="pc-toolbar">
                 <div class="pc-search">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8494a8" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    <input type="text" id="codFilterSearch" placeholder="Buscar código o descripción..." oninput="App.modules.prod_codigos.filter()">
+                    <input type="text" id="codFilterSearch" placeholder="Buscar código o descripción..." autocomplete="off" spellcheck="false" oninput="App.modules.prod_codigos.filter()" onkeydown="if(event.key==='Enter'){event.preventDefault();clearTimeout(App.modules.prod_codigos._filterTimer);App.modules.prod_codigos._applyFilters(document.getElementById('codFilterGrupo')?.value || '', document.getElementById('codFilterFamilia')?.value || '', document.getElementById('codFilterSubfamilia')?.value || '');}">
                 </div>
                 <select id="codFilterGrupo" onchange="App.modules.prod_codigos.onGrupoChange()"><option value="">Todos los grupos</option></select>
                 <select id="codFilterFamilia" onchange="App.modules.prod_codigos.onFamiliaFilterChange()"><option value="">Todas las familias</option></select>
@@ -296,7 +296,8 @@ App.registerModule('prod_codigos', {
         this.filter();
     },
 
-    // Filtrado 100% local (instantáneo): nada de volver al servidor por tecla.
+    // Filtrado 100% local: espera a que dejes de teclear para no re-renderizar
+    // la tabla completa por cada letra
     filter() {
         clearTimeout(this._filterTimer);
         this._filterTimer = setTimeout(() => {
@@ -305,7 +306,7 @@ App.registerModule('prod_codigos', {
                 document.getElementById('codFilterFamilia')?.value || '',
                 document.getElementById('codFilterSubfamilia')?.value || ''
             );
-        }, 80);
+        }, 250);
     },
 
     _applyFilters(grupo, familia, subfamilia) {

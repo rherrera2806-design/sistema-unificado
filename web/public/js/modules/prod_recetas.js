@@ -138,7 +138,7 @@ App.registerModule('prod_recetas', {
                 <div class="rec-toolbar">
                     <div class="rec-search">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8494a8" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                        <input type="text" id="recFilterSearch" placeholder="Buscar código o material..." oninput="App.modules.prod_recetas.filter()">
+                        <input type="text" id="recFilterSearch" placeholder="Buscar código o material..." autocomplete="off" spellcheck="false" oninput="App.modules.prod_recetas.filter()" onkeydown="if(event.key==='Enter'){event.preventDefault();clearTimeout(App.modules.prod_recetas._filterTimer);App.modules.prod_recetas._aplicarFiltros();}">
                     </div>
                     <select id="recFilterRuta" onchange="App.modules.prod_recetas.filter()">
                         <option value="">Todas las rutas</option>
@@ -343,8 +343,15 @@ App.registerModule('prod_recetas', {
         }
     },
 
+    // Búsqueda fluida: espera a que dejes de teclear (antes re-renderizaba la
+    // tabla completa por cada letra y se sentía tosco)
     filter() {
-        const search = (document.getElementById('recFilterSearch')?.value || '').toLowerCase();
+        clearTimeout(this._filterTimer);
+        this._filterTimer = setTimeout(() => this._aplicarFiltros(), 250);
+    },
+
+    _aplicarFiltros() {
+        const search = (document.getElementById('recFilterSearch')?.value || '').trim().toLowerCase();
         const ruta = document.getElementById('recFilterRuta')?.value || '';
         let filtered = this.recetas;
         if (ruta === 'custom') filtered = filtered.filter(r => Array.isArray(r.procesos_especificos_json) && r.procesos_especificos_json.length > 0);
@@ -419,10 +426,10 @@ App.registerModule('prod_recetas', {
         let cardsHtml = '';
 
         // Grupos colapsados: con ~4.000 códigos la tabla pesa si se despliega
-        // todo; el buscador abre automáticamente los resultados.
+        // todo; en la búsqueda se muestran de a bloques para que sea fluida.
         const gruposArr = Object.entries(grupos);
         const filtrando = !!expandir;
-        const limite = filtrando ? gruposArr.length : (this._gruposPagina || 80);
+        const limite = Math.min(gruposArr.length, this._gruposPagina || 80);
         const visibles = gruposArr.slice(0, limite);
 
         for (const [padre, items] of visibles) {
