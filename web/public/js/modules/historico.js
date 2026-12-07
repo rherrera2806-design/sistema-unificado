@@ -858,6 +858,9 @@ App.registerModule('historico', {
         const valMerTot = valMer + costoRec;
         const unMerTot = unMer + unDev;
         const pctMerTot = tonsFab > 0 && tonsMerTot > 0 ? (tonsMerTot / tonsFab) * 100 : null;
+        // % de DEVOLUCION respecto a lo fabricado (en toneladas, igual que las
+        // cartas de merma: toneladas devueltas / toneladas fabricadas)
+        const pctDev = tonsFab > 0 && tonsDev > 0 ? (tonsDev / tonsFab) * 100 : null;
 
         // ---- Variaciones vs ano pasado (mismo periodo) ----
         const anioSel = this._anios.length
@@ -934,6 +937,7 @@ App.registerModule('historico', {
                     `<span class="rq-chip"><b>${this._num(kgMer, 0)}</b> kg internos + <b>${this._num(kgDev, 0)}</b> kg devoluciones</span>`
                 ])}
                 ${this._rqCard('🛎', 'naranja', 'Reclamos', this._num(rec.length, 0) + ' <small>en el periodo</small>', [
+                    `<span class="rq-chip a"><b>${this._num(pctDev, 2)}%</b> del fabricado (en toneladas)</span>`,
                     `<span class="rq-chip a"><b>$${this._num(costoRec, 0)}</b> costo valorizado</span>`,
                     varRec != null ? `<span class="rq-chip ${varRec <= 0 ? 'g' : 'r'}"><b>${this._num(Math.abs(varRec), 1)}% ${varRec >= 0 ? '↑' : '↓'}</b> vs año pasado</span>` : ''
                 ])}
