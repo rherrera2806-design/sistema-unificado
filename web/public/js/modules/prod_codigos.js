@@ -59,10 +59,10 @@ App.registerModule('prod_codigos', {
             </div>
 
             <div class="pc-kpis">
-                <div class="pc-kpi"><div class="k">Total códigos</div><div class="v" id="codTotal">0</div><div class="s">en el catálogo</div></div>
+                <div class="pc-kpi" style="cursor:pointer" onclick="App.modules.prod_codigos.limpiarFiltros()" title="Quita los filtros y muestra todos"><div class="k">Total códigos</div><div class="v" id="codTotal">0</div><div class="s">pincha para ver todos</div></div>
                 <div class="pc-kpi"><div class="k">Grupos</div><div class="v" id="codGrupos">0</div><div class="s">de producción</div></div>
-                <div class="pc-kpi"><div class="k">Familias</div><div class="v" id="codFamilias">0</div><div class="s">de producto</div></div>
-                <div class="pc-kpi"><div class="k">Sin receta BOM</div><div class="v" id="codSinReceta">0</div><div class="s">no importables desde SAP</div></div>
+                <div class="pc-kpi"><div class="k">Familias</div><div class="v" id="codFamilias">0</div><div class="s" id="codSubfamiliasTxt">de producto</div></div>
+                <div class="pc-kpi" id="codKpiSinReceta" style="cursor:pointer" onclick="App.modules.prod_codigos.toggleSinReceta()" title="Pincha para filtrar los códigos sin receta BOM (SAP los rechaza)"><div class="k">⚠ Sin receta BOM</div><div class="v" id="codSinReceta">0</div><div class="s">pincha para filtrarlos</div></div>
             </div>
 
             <div class="pc-toolbar">
@@ -73,6 +73,7 @@ App.registerModule('prod_codigos', {
                 <select id="codFilterGrupo" onchange="App.modules.prod_codigos.onGrupoChange()"><option value="">Todos los grupos</option></select>
                 <select id="codFilterFamilia" onchange="App.modules.prod_codigos.onFamiliaFilterChange()"><option value="">Todas las familias</option></select>
                 <select id="codFilterSubfamilia" onchange="App.modules.prod_codigos.filter()"><option value="">Todas las subfamilias</option></select>
+                <select id="codFilterPlano" onchange="App.modules.prod_codigos.filter()"><option value="">Todos los planos</option><option value="con">Con plano 📎</option><option value="sin">Sin plano</option></select>
                 <span class="pc-flimpiar" onclick="App.modules.prod_codigos.limpiarFiltros()">Limpiar filtros</span>
                 <span class="pc-count" id="codCount"></span>
             </div>
@@ -127,7 +128,7 @@ App.registerModule('prod_codigos', {
                             <div id="codPreviewSample" class="pc-sample"></div>
                         </div>
                         <div class="pc-info" style="margin-top:12px">
-                            <strong>Columnas esperadas:</strong> Codigo, Descripcion, Grupo, Familia<br>
+                            <strong>Columnas esperadas:</strong> Codigo, Descripcion, Grupo, Subfamilia (también se acepta "Familia")<br>
                             <em>Si el código ya existe, actualiza los datos (upsert).</em>
                         </div>
                     </div>
@@ -234,6 +235,7 @@ App.registerModule('prod_codigos', {
         set('codTotal', this.codigos.length);
         set('codGrupos', new Set(this.codigos.map(c => c.grupo).filter(Boolean)).size);
         set('codFamilias', new Set(this.codigos.map(c => c.familia_padre || this._famDe(c.familia)).filter(Boolean)).size);
+        set('codSubfamiliasTxt', new Set(this.codigos.map(c => c.familia).filter(Boolean)).size + ' subfamilias');
         set('codSinReceta', this.codigos.filter(c => !(parseInt(c.recetas_count) > 0)).length);
     },
 
@@ -292,8 +294,12 @@ App.registerModule('prod_codigos', {
         const g = document.getElementById('codFilterGrupo'); if (g) g.value = '';
         const f = document.getElementById('codFilterFamilia'); if (f) f.value = '';
         const sf = document.getElementById('codFilterSubfamilia'); if (sf) sf.value = '';
+        const p = document.getElementById('codFilterPlano'); if (p) p.value = '';
+        this._soloSinReceta = false;
+        const kpi = document.getElementById('codKpiSinReceta');
+        if (kpi) { kpi.style.borderColor = ''; kpi.style.background = ''; }
         this._updateFamiliasFilter();
-        this.filter();
+        this._applyFilters('', '', '');
     },
 
     // Filtrado 100% local: espera a que dejes de teclear para no re-renderizar
@@ -311,16 +317,53 @@ App.registerModule('prod_codigos', {
 
     _applyFilters(grupo, familia, subfamilia) {
         const search = (document.getElementById('codFilterSearch')?.value || '').trim().toLowerCase();
+        const plano = document.getElementById('codFilterPlano')?.value || '';
         let filtered = this.codigos;
         if (grupo) filtered = filtered.filter(c => c.grupo === grupo);
         if (familia) filtered = filtered.filter(c => (c.familia_padre || this._famDe(c.familia)) === familia);
         if (subfamilia) filtered = filtered.filter(c => c.familia === subfamilia);
+        if (plano === 'con') filtered = filtered.filter(c => this._tienePlano(c));
+        if (plano === 'sin') filtered = filtered.filter(c => !this._tienePlano(c));
+        if (this._soloSinReceta) filtered = filtered.filter(c => !(parseInt(c.recetas_count) > 0));
         if (search) {
             filtered = filtered.filter(c =>
                 (c.codigo || '').toLowerCase().includes(search)
                 || (c.descripcion || '').toLowerCase().includes(search));
         }
+        this._filasPagina = 150;
         this.renderTable(filtered);
+    },
+
+    _tienePlano(c) {
+        return !!(this._codigosConPlano && this._codigosConPlano.has(String(c.codigo).toLowerCase()));
+    },
+
+    mostrarMasCodigos() {
+        this._filasPagina = (this._filasPagina || 150) + 150;
+        this.renderTable(this._ultimaLista || this.codigos);
+    },
+
+    // Pinchar el KPI "Sin receta BOM" filtra esos códigos (SAP los rechaza)
+    toggleSinReceta() {
+        this._soloSinReceta = !this._soloSinReceta;
+        const kpi = document.getElementById('codKpiSinReceta');
+        if (kpi) {
+            kpi.style.borderColor = this._soloSinReceta ? '#f59e0b' : '';
+            kpi.style.background = this._soloSinReceta ? '#fffbeb' : '';
+        }
+        this._applyFilters(
+            document.getElementById('codFilterGrupo')?.value || '',
+            document.getElementById('codFilterFamilia')?.value || '',
+            document.getElementById('codFilterSubfamilia')?.value || ''
+        );
+    },
+
+    // Crear la Receta BOM de un código que no tiene (SAP lo rechaza sin ella)
+    crearReceta(codigo) {
+        App.modules.prod_config.switchTab('recetas');
+        setTimeout(() => {
+            if (App.modules.prod_recetas && App.modules.prod_recetas.nuevaRecetaPara) App.modules.prod_recetas.nuevaRecetaPara(codigo);
+        }, 300);
     },
 
     // ---------------- Tabla ----------------
@@ -353,34 +396,41 @@ App.registerModule('prod_codigos', {
             }
             return '<span class="pc-badge-sin" title="Sin Receta BOM: la importación SAP rechazará este código hasta que cree su receta en Configuración → Recetas BOM">⚠ Sin receta</span>';
         };
-        const acciones = (c) => puedeEditar ? `
-            <div class="pc-amenu"><button class="pc-amenu-btn" onclick="App.modules.prod_codigos.toggleAcciones(event)">Acciones ▾</button>
-            <div class="pc-amenu-drop">
-                ${perm.editar ? `<div class="it" onclick="App.modules.prod_codigos.edit(${c.id})">✏️ Editar código</div>` : ''}
-                ${(this._codigosConPlano && this._codigosConPlano.has(String(c.codigo).toLowerCase())) ? `<div class="it" onclick="App.modules.prod_codigos.verPlano('${escJs(c.codigo)}')">👁 Ver plano del código</div>` : ''}
-                ${perm.editar && perm.eliminar ? '<div class="sep"></div>' : ''}
-                ${perm.eliminar ? `<div class="it danger" onclick="App.modules.prod_codigos.delete(${c.id})">🗑 Eliminar código</div>` : ''}
-            </div></div>` : '';
+        const acciones = (c) => puedeEditar ? `<span style="display:inline-flex;gap:5px">
+            ${perm.editar && !(parseInt(c.recetas_count) > 0) ? `<button class="pc-icon-btn" style="color:#b45309;border-color:#fde68a" title="Crear su Receta BOM (SAP rechaza este código sin receta)" onclick="App.modules.prod_codigos.crearReceta('${escJs(c.codigo)}')">➕</button>` : ''}
+            ${perm.editar ? `<button class="pc-icon-btn" title="Editar código" onclick="App.modules.prod_codigos.edit(${c.id})">✏️</button>` : ''}
+            ${this._tienePlano(c) ? `<button class="pc-icon-btn" title="Ver plano del código" onclick="App.modules.prod_codigos.verPlano('${escJs(c.codigo)}')">📎</button>` : ''}
+            ${perm.eliminar ? `<button class="pc-icon-btn danger" title="Eliminar código" onclick="App.modules.prod_codigos.delete(${c.id})">🗑</button>` : ''}
+        </span>` : '';
 
-        tbody.innerHTML = codigos.map(c => `
-            <tr>
+        // De a bloques: con 4.000+ códigos la tabla pesa si se pinta toda
+        this._ultimaLista = codigos;
+        const visibles = codigos.slice(0, this._filasPagina || 150);
+        const sinRc = (c) => !(parseInt(c.recetas_count) > 0);
+
+        tbody.innerHTML = visibles.map(c => `
+            <tr${sinRc(c) ? ' style="background:#fffbeb"' : ''}>
                 <td class="c-cod"><strong>${escText(c.codigo)}</strong></td>
-                <td class="c-desc">${escText(c.descripcion || '—')}</td>
+                <td class="c-desc" title="${escAttr(c.descripcion || '')}">${escText(c.descripcion || '—')}</td>
                 <td>${grupoBadge(c.grupo)}</td>
                 <td>${familiaBadge(c.familia_padre || this._famDe(c.familia))}</td>
                 <td>${familiaBadge(c.familia)}</td>
                 <td class="c-rec">${recetasBadge(c)}</td>
                 <td class="c-acc">${acciones(c)}</td>
-            </tr>`).join('');
+            </tr>`).join('') + (codigos.length > visibles.length ? `
+            <tr><td colspan="7" style="text-align:center;padding:12px">
+                <button class="pc-amenu-btn" onclick="App.modules.prod_codigos.mostrarMasCodigos()">Mostrar más códigos (quedan ${codigos.length - visibles.length})</button>
+            </td></tr>` : '');
 
         if (cardsMobile) {
-            cardsMobile.innerHTML = codigos.map(c => `
-                <div class="pc-mcard">
+            cardsMobile.innerHTML = visibles.map(c => `
+                <div class="pc-mcard"${sinRc(c) ? ' style="background:#fffbeb"' : ''}>
                     <div class="t1"><strong>${escText(c.codigo)}</strong>${recetasBadge(c)}</div>
                     <div class="sub2">${escText(c.descripcion || '—')}</div>
                     <div class="badges">${grupoBadge(c.grupo)} ${familiaBadge(c.familia_padre || this._famDe(c.familia))} ${familiaBadge(c.familia)}</div>
                     <div class="acc">${acciones(c)}</div>
-                </div>`).join('');
+                </div>`).join('') + (codigos.length > visibles.length ? `
+                <div style="text-align:center;padding:10px"><button class="pc-amenu-btn" onclick="App.modules.prod_codigos.mostrarMasCodigos()">Mostrar más códigos (${codigos.length - visibles.length})</button></div>` : '');
         }
     },
 
@@ -911,9 +961,13 @@ App.registerModule('prod_codigos', {
             'Codigo': c.codigo,
             'Descripcion': c.descripcion || '',
             'Grupo': c.grupo || '',
-            'Familia': c.familia || ''
+            'Familia': c.familia_padre || this._famDe(c.familia) || '',
+            'Subfamilia': c.familia || '',
+            'Recetas BOM': parseInt(c.recetas_count) || 0,
+            'Con plano': this._tienePlano(c) ? 'Si' : 'No'
         }));
         const ws = XLSX.utils.json_to_sheet(rows);
+        ws['!cols'] = [{ wch: 12 }, { wch: 42 }, { wch: 14 }, { wch: 18 }, { wch: 26 }, { wch: 11 }, { wch: 10 }];
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Codigos SAP');
         XLSX.writeFile(wb, 'codigos_sap_export.xlsx');
@@ -1011,7 +1065,7 @@ App.registerModule('prod_codigos', {
             .pc-table tbody tr:hover{background:#f8fafc}
             .pc-table .th-acc{text-align:right}
             .pc-table .c-cod strong{color:#0f172a}
-            .pc-table .c-desc{color:#475569}
+            .pc-table .c-desc{color:#475569;max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
             .pc-table .c-acc{text-align:right;white-space:nowrap}
             .pc-loading{text-align:center;padding:32px;color:#8494a8;font-size:13px}
             .pc-none{color:#cbd5e1}

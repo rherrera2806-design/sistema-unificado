@@ -132,7 +132,7 @@ const previewCodigos = (rows) => {
                     codigo,
                     descripcion: findCol(rows[i], ['Descripcion', 'ItemName', 'Nombre', 'Detalle', 'Desc', 'Description']),
                     grupo: findCol(rows[i], ['Grupo', 'Group', 'Categoria', 'Category']),
-                    familia: findCol(rows[i], ['Familia', 'Family', 'Tipo', 'Type'])
+                    familia: findCol(rows[i], ['Subfamilia', 'Sub-Familia', 'Familia', 'Family', 'Tipo', 'Type'])
                 });
             }
         } else { sinCodigo++; }
@@ -154,7 +154,7 @@ const importarCodigos = async (rows) => {
             const codigo = findCol(row, ['Codigo', 'ItemCode', 'Cod']);
             const descripcion = findCol(row, ['Descripcion', 'ItemName', 'Nombre', 'Detalle', 'Desc', 'Description']);
             const grupo = findCol(row, ['Grupo', 'Group', 'Categoria', 'Category']);
-            const familia = findCol(row, ['Familia', 'Family', 'Tipo', 'Type']);
+            const familia = findCol(row, ['Subfamilia', 'Sub-Familia', 'Familia', 'Family', 'Tipo', 'Type']);
 
             let bloqueoRaw = '';
             for (const key of Object.keys(row)) {
