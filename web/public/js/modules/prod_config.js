@@ -841,7 +841,7 @@ App.registerModule('prod_config', {
             return `<div style="margin-top:8px"><div style="font-size:10px;font-weight:700;color:#334155">${escapeHtml(t.nombre)}</div>
                 <div style="overflow-x:auto"><table style="font-size:10px;border-collapse:collapse">
                 <thead><tr>${cols.slice(0, 10).map(c => `<th style="padding:3px 8px;background:#f8fafc;border:1px solid #e2e8f0">${escapeHtml(c)}</th>`).join('')}</tr></thead>
-                <tbody>${filas.map(r => `<tr>${cols.slice(0, 10).map(c => `<td style="padding:3px 8px;border:1px solid #e2e8f0">${escapeHtml(String(this._accVal(r[c]) == null ? '' : this._accVal(r[c])))}</td>`).join('')}</tr>`).join('')}</tbody>
+                <tbody>${filas.map(r => `<tr>${cols.slice(0, 10).map(c => `<td style="padding:3px 8px;border:1px solid #e2e8f0">${escapeHtml((() => { const v = r[c]; return v === true ? 'Sí' : v === false ? 'No' : String(this._accVal(v) == null ? '' : this._accVal(v)); })())}</td>`).join('')}</tr>`).join('')}</tbody>
             </table></div></div>`;
         }).join('');
         if (prev) {
@@ -854,28 +854,64 @@ App.registerModule('prod_config', {
                             <span style="font-weight:700;color:#14532d">${t.filas.toLocaleString('es-CL')} filas</span>
                         </div>`).join('')}</div>
                     ${previews}
-                    <button class="btn btn-accent" style="margin-top:10px" onclick="App.modules.prod_config.accessImportarTodo()">Importar las ${tablas.length} tablas (${total.toLocaleString('es-CL')} filas)</button>
+                    <button class="btn btn-accent" id="accBtnImportar" style="margin-top:10px" onclick="App.modules.prod_config.accessImportarTodo()">Importar las ${tablas.length} tablas (${total.toLocaleString('es-CL')} filas)</button>
                 </div>`;
         }
     },
 
     // Importa todas las tablas del .accdb en orden. Las tablas grandes se
-    // envian en lotes (el detalle 02_fab_d llega a 640k filas).
+    // envian en lotes (el detalle 02_fab_d llega a 640k filas). Muestra
+    // progreso claro y un AVISO GRANDE al terminar (completado o error).
     async accessImportarTodo() {
         const tablas = this._accessTablas || [];
         const res = document.getElementById('accResultado');
         if (!tablas.length) { App.showAlert('Primero selecciona un archivo .accdb', 'danger'); return; }
+        if (this._accImportando) { App.showAlert('Ya hay una importación en curso, espera a que termine', 'danger'); return; }
+        this._accImportando = true;
+        const btn = document.getElementById('accBtnImportar');
+        const setBtn = (txt, off) => {
+            if (!btn) return;
+            btn.textContent = txt;
+            btn.disabled = !!off;
+            btn.style.opacity = off ? '0.65' : '1';
+            btn.style.cursor = off ? 'wait' : 'pointer';
+        };
         const LOTE = 12000;
-        let html = `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px">
-            <div style="font-size:13px;font-weight:700;color:#0f172a">Importando ${escapeHtml(this._accessArchivoDb || this._accessArchivo || '')}...</div>
-            <div id="accProgreso" style="margin-top:8px"></div></div>`;
-        if (res) res.innerHTML = html;
+        const t0 = Date.now();
+        const totalFilas = tablas.reduce((a, t) => a + (t.filas || 0), 0);
+        let hechas = 0;
+        const duracion = (ms) => { const s = Math.round(ms / 1000); return Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s'; };
+        const cabecera = (txt) => { const c = document.getElementById('accCabecera'); if (c) c.innerHTML = txt; };
+        const barra = () => {
+            const pct = totalFilas ? Math.min(100, Math.round((hechas / totalFilas) * 100)) : 0;
+            const b = document.getElementById('accBarra'); if (b) b.style.width = pct + '%';
+            const p = document.getElementById('accPct'); if (p) p.textContent = pct + '%';
+        };
+        if (res) {
+            res.innerHTML = `
+                <div id="accCaja" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px">
+                    <div id="accCabecera" style="font-size:13px;font-weight:700;color:#0f172a">Preparando la importación...</div>
+                    <div style="height:8px;background:#e2e8f0;border-radius:6px;margin:10px 0 4px;overflow:hidden"><div id="accBarra" style="height:100%;width:0;background:#2563eb;transition:width .4s"></div></div>
+                    <div style="display:flex;justify-content:space-between;gap:10px;font-size:10px;color:#64748b">
+                        <span id="accLote">...</span><span id="accPct" style="font-weight:700">0%</span>
+                    </div>
+                    <div id="accProgreso" style="margin-top:8px"></div>
+                </div>`;
+            res.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
         const prog = document.getElementById('accProgreso');
+        const loteTxt = document.getElementById('accLote');
         const linea = (txt) => { if (prog) prog.innerHTML += `<div style="font-size:11px;color:#475569;padding:2px 0">${txt}</div>`; };
         // Los items (01_orden_d) heredan cliente/fechas del encabezado (01_orden_e)
         let encabezados = null;
+        let tablaActual = '', loteActual = '';
         try {
-            for (const t of tablas) {
+            for (let nT = 0; nT < tablas.length; nT++) {
+                const t = tablas[nT];
+                const label = this._accLabels[t.key] || t.key;
+                tablaActual = label;
+                setBtn(`Importando tabla ${nT + 1} de ${tablas.length}...`, true);
+                cabecera(`Importando ${escapeHtml(this._accessArchivoDb || this._accessArchivo || '')} — tabla ${nT + 1} de ${tablas.length}: ${escapeHtml(label)}`);
                 if (t.key === '01_orden_d' && encabezados === null) encabezados = this._accEncabezados();
                 const filas = t.tabla.getData();
                 for (const r of filas) {
@@ -889,6 +925,8 @@ App.registerModule('prod_config', {
                 const lotes = Math.max(1, Math.ceil(filas.length / LOTE));
                 let insertadas = 0, extra = '';
                 for (let i = 0; i < lotes; i++) {
+                    loteActual = `lote ${i + 1} de ${lotes}`;
+                    if (loteTxt) loteTxt.textContent = `${label} · ${loteActual} · ${duracion(Date.now() - t0)} transcurridos`;
                     const parte = filas.slice(i * LOTE, (i + 1) * LOTE);
                     const r = await apiJson(await fetch('/api/produccion/importar-access', {
                         method: 'POST', headers: this._headers(),
@@ -899,15 +937,40 @@ App.registerModule('prod_config', {
                     }));
                     insertadas += Number(r.insertadas) || 0;
                     if (r.sin_orden) extra = ` (${r.sin_orden} sin orden asociada)`;
-                    if (lotes > 1) linea(`${escapeHtml(this._accLabels[t.key] || t.key)}: lote ${i + 1}/${lotes}...`);
+                    hechas += parte.length;
+                    barra();
                 }
-                linea(`✔ ${escapeHtml(this._accLabels[t.key] || t.key)}: ${insertadas.toLocaleString('es-CL')} filas importadas${extra}`);
+                linea(`✔ ${escapeHtml(label)}: ${insertadas.toLocaleString('es-CL')} filas importadas${extra}`);
             }
-            if (prog) prog.innerHTML += `<div style="font-size:11px;font-weight:700;color:#14532d;margin-top:6px">Importación completada. La información ya se ve en Power BI y en los módulos relacionados. Puedes repetir la carga cuando quieras: se actualiza sin duplicar.</div>`;
-            App.showAlert('Importación completada');
+            const dur = duracion(Date.now() - t0);
+            cabecera(`✔ Importación completada — ${escapeHtml(this._accessArchivoDb || this._accessArchivo || '')}`);
+            const caja = document.getElementById('accCaja');
+            if (caja) { caja.style.background = '#f0fdf4'; caja.style.borderColor = '#16a34a'; }
+            if (prog) prog.innerHTML += `
+                <div style="margin-top:10px;padding:14px 16px;background:#16a34a;color:white;border-radius:8px">
+                    <div style="font-size:16px;font-weight:800">✅ IMPORTACIÓN COMPLETADA</div>
+                    <div style="font-size:12px;margin-top:4px;font-weight:600">${tablas.length} tablas · ${hechas.toLocaleString('es-CL')} filas · ${dur}</div>
+                    <div style="font-size:11px;margin-top:4px;opacity:.95">La información ya se ve en Power BI y en los módulos relacionados. Puedes repetir la carga cuando quieras: se actualiza sin duplicar.</div>
+                </div>`;
+            if (res) res.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            App.showAlert('✅ Importación completada: ' + hechas.toLocaleString('es-CL') + ' filas en ' + dur);
+            setBtn('Importar de nuevo', false);
         } catch (e) {
-            if (prog) prog.innerHTML += `<div style="font-size:11px;color:#b91c1c;font-weight:700">Error: ${escapeHtml(e.message)} — corrige y vuelve a importar (se actualiza sin duplicar).</div>`;
-            App.showAlert('Error: ' + e.message, 'danger');
+            cabecera(`✖ Importación interrumpida — ${escapeHtml(this._accessArchivoDb || this._accessArchivo || '')}`);
+            const caja = document.getElementById('accCaja');
+            if (caja) { caja.style.background = '#fef2f2'; caja.style.borderColor = '#dc2626'; }
+            if (prog) prog.innerHTML += `
+                <div style="margin-top:10px;padding:14px 16px;background:#dc2626;color:white;border-radius:8px">
+                    <div style="font-size:16px;font-weight:800">✖ IMPORTACIÓN INTERRUMPIDA</div>
+                    <div style="font-size:12px;margin-top:4px;font-weight:600">Se detuvo en: ${escapeHtml(tablaActual)}${loteActual ? ' (' + escapeHtml(loteActual) + ')' : ''}</div>
+                    <div style="font-size:11px;margin-top:4px;opacity:.95">Motivo: ${escapeHtml(e.message)}</div>
+                    <div style="font-size:11px;margin-top:4px;opacity:.95">No quedaron datos duplicados: corrige el problema y presiona "Importar de nuevo" (también puedes volver a subir el archivo).</div>
+                </div>`;
+            if (res) res.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            App.showAlert('✖ Importación interrumpida en ' + tablaActual + ': ' + e.message, 'danger');
+            setBtn('Importar de nuevo', false);
+        } finally {
+            this._accImportando = false;
         }
     },
 
