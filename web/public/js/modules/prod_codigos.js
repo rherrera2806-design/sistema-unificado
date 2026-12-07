@@ -45,6 +45,7 @@ App.registerModule('prod_codigos', {
                 </div>
                 ${(perm.crear || perm.ver) ? `<div class="pc-hero-actions">
                     ${perm.crear ? `<button class="pc-hbtn" onclick="App.modules.prod_codigos.importarExcel()">⬆ Importar</button>` : ''}
+                    ${perm.crear ? `<button class="pc-hbtn" onclick="App.modules.prod_codigos.showPlanosMasivos()">📎 Planos masivos</button>` : ''}
                     <button class="pc-hbtn" onclick="App.modules.prod_codigos.exportarExcel()">⬇ Exportar</button>
                     ${perm.crear ? `<button class="pc-hbtn solid" onclick="App.modules.prod_codigos.showCreateModal()">＋ Nuevo Código</button>` : ''}
                     ${perm.admin ? `
@@ -137,6 +138,30 @@ App.registerModule('prod_codigos', {
                 </div>
             </div>
 
+            <!-- Modal planos masivos (PDF por nombre de archivo -> codigo) -->
+            <div class="pc-overlay" id="codPlanosModal">
+                <div class="pc-modal" onclick="event.stopPropagation()">
+                    <div class="pc-modal-head"><h3>Planos masivos (PDF / imágenes)</h3><button class="pc-x" onclick="App.modules.prod_codigos.hidePlanosMasivos()">✕</button></div>
+                    <div class="pc-modal-body">
+                        <div class="pc-info" style="margin-bottom:10px">
+                            <strong>Cómo se asignan:</strong> el nombre del archivo debe ser el número del código SAP.
+                            Ej: <b>4403.pdf</b> se asigna al código <b>V4403</b> (la V inicial da lo mismo). También acepta imágenes (PNG, JPG, WEBP).
+                        </div>
+                        <div class="pc-drop" id="codPlanosDrop" onclick="document.getElementById('codPlanosFiles').click()" ondragover="event.preventDefault();this.style.borderColor='#3b82f6'" ondragleave="this.style.borderColor=''" ondrop="event.preventDefault();this.style.borderColor='';App.modules.prod_codigos.onPlanosFiles(event.dataTransfer.files)">
+                            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                            <div class="t">Arrastra los PDF aquí o haz clic para seleccionar (varios a la vez)</div>
+                            <div class="s">Máximo 20 MB por archivo</div>
+                        </div>
+                        <input type="file" id="codPlanosFiles" accept=".pdf,image/png,image/jpeg,image/webp" multiple style="display:none" onchange="App.modules.prod_codigos.onPlanosFiles(this.files)">
+                        <div id="codPlanosPreview" style="display:none;margin-top:12px"></div>
+                    </div>
+                    <div class="pc-modal-foot">
+                        <button class="pc-btn ghost" onclick="App.modules.prod_codigos.hidePlanosMasivos()">Cerrar</button>
+                        <button class="pc-btn primary" id="codPlanosBtn" onclick="App.modules.prod_codigos.subirPlanosMasivos()" disabled>Subir planos</button>
+                    </div>
+                </div>
+            </div>
+
             <!-- Modal confirmación -->
             <div class="pc-overlay" id="pcConfirmOverlay">
                 <div class="pc-modal sm" onclick="event.stopPropagation()">
@@ -180,6 +205,12 @@ App.registerModule('prod_codigos', {
                     if (s.nombre) this._subfamFamilia[String(s.nombre).trim().toLowerCase()] = s.nombre_familia || '';
                 }
             } catch (e) { /* el modulo funciona sin el catalogo */ }
+            // Códigos que ya tienen plano (para "Ver plano" en Acciones)
+            try {
+                const pRes = await fetch('/api/produccion/codigos/planos', { headers });
+                const plist = pRes.ok ? await pRes.json() : [];
+                this._codigosConPlano = new Set((plist || []).map(p => String(p.codigo_sap_padre).toLowerCase()));
+            } catch (e) { this._codigosConPlano = new Set(); }
             const capGrupos = capRes.ok ? await capRes.json() : [];
             this._grupoColores = {};
             capGrupos.forEach(g => { this._grupoColores[g.grupo] = g.color || '#2563eb'; });
@@ -319,6 +350,7 @@ App.registerModule('prod_codigos', {
             <div class="pc-amenu"><button class="pc-amenu-btn" onclick="App.modules.prod_codigos.toggleAcciones(event)">Acciones ▾</button>
             <div class="pc-amenu-drop">
                 ${perm.editar ? `<div class="it" onclick="App.modules.prod_codigos.edit(${c.id})">✏️ Editar código</div>` : ''}
+                ${(this._codigosConPlano && this._codigosConPlano.has(String(c.codigo).toLowerCase())) ? `<div class="it" onclick="App.modules.prod_codigos.verPlano('${escJs(c.codigo)}')">👁 Ver plano del código</div>` : ''}
                 ${perm.editar && perm.eliminar ? '<div class="sep"></div>' : ''}
                 ${perm.eliminar ? `<div class="it danger" onclick="App.modules.prod_codigos.delete(${c.id})">🗑 Eliminar código</div>` : ''}
             </div></div>` : '';
@@ -464,6 +496,127 @@ App.registerModule('prod_codigos', {
     },
 
     hideCreateModal() { document.getElementById('codCreateModal').style.display = 'none'; },
+
+    // ---------------- Planos masivos (PDF -> código por nombre) ----------------
+    showPlanosMasivos() {
+        this._planosArchivos = [];
+        const f = document.getElementById('codPlanosFiles');
+        if (f) f.value = '';
+        const prev = document.getElementById('codPlanosPreview');
+        if (prev) { prev.style.display = 'none'; prev.innerHTML = ''; }
+        const btn = document.getElementById('codPlanosBtn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Subir planos'; }
+        document.getElementById('codPlanosModal').style.display = 'flex';
+    },
+
+    hidePlanosMasivos() { document.getElementById('codPlanosModal').style.display = 'none'; },
+
+    // El nombre del archivo es el número del código: 4403.pdf -> V4403
+    _normPlano(s) {
+        return String(s || '').replace(/^.*[\\/]/, '').replace(/\.(pdf|png|jpe?g|webp)$/i, '').trim().toUpperCase().replace(/\s+/g, '');
+    },
+
+    _buscarCodigoParaPlano(nombre) {
+        const base = this._normPlano(nombre);
+        if (!base) return null;
+        const cods = this.codigos || [];
+        // 1) coincidencia exacta; 2) sin la V inicial (4403.pdf -> V4403)
+        let cod = cods.find(c => this._normPlano(c.codigo) === base);
+        if (cod) return cod;
+        const sinV = base.replace(/^V/, '');
+        cod = cods.find(c => this._normPlano(c.codigo).replace(/^V/, '') === sinV);
+        return cod || null;
+    },
+
+    onPlanosFiles(fileList) {
+        const archivos = [...fileList].filter(f => /\.(pdf|png|jpe?g|webp)$/i.test(f.name));
+        const pares = archivos.map(f => ({ file: f, cod: this._buscarCodigoParaPlano(f.name) }));
+        this._planosArchivos = pares;
+        const prev = document.getElementById('codPlanosPreview');
+        const btn = document.getElementById('codPlanosBtn');
+        const ok = pares.filter(p => p.cod);
+        const sin = pares.filter(p => !p.cod);
+        const porCod = {};
+        ok.forEach(p => { const k = String(p.cod.codigo).toLowerCase(); (porCod[k] = porCod[k] || []).push(p.file.name); });
+        const dupes = Object.values(porCod).filter(v => v.length > 1).length;
+        if (prev) {
+            prev.style.display = 'block';
+            prev.innerHTML = `
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+                    <span style="background:#dcfce7;color:#166534;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700">${ok.length} con código</span>
+                    <span style="background:#fef2f2;color:#991b1b;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700">${sin.length} sin código</span>
+                    ${dupes ? `<span style="background:#fef3c7;color:#92400e;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700">${dupes} códigos con 2+ archivos (gana el último)</span>` : ''}
+                </div>
+                <div style="max-height:220px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px">
+                    <table style="font-size:11px;width:100%"><thead style="position:sticky;top:0;background:#f8fafc"><tr>
+                        <th style="padding:5px 8px;text-align:left;border-bottom:1px solid #e2e8f0">Archivo</th>
+                        <th style="padding:5px 8px;text-align:left;border-bottom:1px solid #e2e8f0">Código SAP</th>
+                        <th style="padding:5px 8px;text-align:left;border-bottom:1px solid #e2e8f0">Familia</th>
+                    </tr></thead><tbody>
+                    ${pares.map(p => `<tr>
+                        <td style="padding:4px 8px;border-bottom:1px solid #f1f5f9">${escText(p.file.name)}</td>
+                        <td style="padding:4px 8px;border-bottom:1px solid #f1f5f9;font-weight:700">${p.cod ? escText(p.cod.codigo) + (this._codigosConPlano && this._codigosConPlano.has(String(p.cod.codigo).toLowerCase()) ? ' <span style="color:#b45309;font-weight:600">(reemplaza el actual)</span>' : '') : '<span style="color:#dc2626">sin coincidencia</span>'}</td>
+                        <td style="padding:4px 8px;border-bottom:1px solid #f1f5f9">${p.cod ? escText(p.cod.familia_padre || this._famDe(p.cod.familia) || p.cod.familia || '—') : '—'}</td>
+                    </tr>`).join('')}
+                    </tbody></table>
+                </div>
+                ${sin.length ? `<div class="pc-info" style="margin-top:8px;background:#fef2f2;border-color:#fca5a5"><strong>Archivos sin código:</strong> ${sin.map(p => escText(p.file.name)).join(', ')}</div>` : ''}
+                <div id="codPlanosProg" style="margin-top:10px"></div>`;
+        }
+        if (btn) btn.disabled = ok.length === 0;
+    },
+
+    async subirPlanosMasivos() {
+        // Por código gana el último archivo (si quedaron repetidos en la selección)
+        const porCod = new Map();
+        (this._planosArchivos || []).filter(p => p.cod).forEach(p => porCod.set(String(p.cod.codigo).toLowerCase(), p));
+        const lista = [...porCod.values()];
+        const btn = document.getElementById('codPlanosBtn');
+        const prog = document.getElementById('codPlanosProg');
+        if (!lista.length) return;
+        if (btn) { btn.disabled = true; btn.textContent = 'Subiendo...'; }
+        const user = JSON.parse(localStorage.getItem('unified_user') || '{}');
+        const headers = { 'X-User-Permisos': (user.permisos || []).join(','), 'X-User-Email': user.email || '' };
+        let subidos = 0;
+        const errores = [];
+        const pintar = () => {
+            if (!prog) return;
+            const pct = Math.round((subidos + errores.length) / lista.length * 100);
+            prog.innerHTML = `<div style="height:8px;background:#e2e8f0;border-radius:6px;overflow:hidden"><div style="height:100%;width:${pct}%;background:#2563eb;transition:width .3s"></div></div>
+                <div style="font-size:10px;color:#64748b;margin-top:4px">${subidos + errores.length} de ${lista.length} procesados${errores.length ? ' · ' + errores.length + ' con error' : ''}</div>`;
+        };
+        pintar();
+        const cola = [...lista];
+        const worker = async () => {
+            while (cola.length) {
+                const p = cola.shift();
+                try {
+                    const fd = new FormData();
+                    fd.append('plano', p.file);
+                    const r = await fetch('/api/produccion/codigos/' + encodeURIComponent(p.cod.codigo) + '/plano', { method: 'POST', headers, body: fd });
+                    if (r.ok) subidos++;
+                    else { const d = await r.json().catch(() => ({})); errores.push(p.file.name + ': ' + (d.error || ('HTTP ' + r.status))); }
+                } catch (e) { errores.push(p.file.name + ': ' + e.message); }
+                pintar();
+            }
+        };
+        await Promise.all([worker(), worker(), worker()]);
+        if (this._codigosConPlano) lista.forEach(p => this._codigosConPlano.add(String(p.cod.codigo).toLowerCase()));
+        if (prog) prog.innerHTML += `
+            <div style="margin-top:10px;padding:12px 14px;background:${errores.length ? '#fef3c7' : '#f0fdf4'};border:1px solid ${errores.length ? '#fed7aa' : '#bbf7d0'};border-radius:8px">
+                <div style="font-size:13px;font-weight:700;color:${errores.length ? '#92400e' : '#14532d'}">✅ ${subidos} planos subidos${errores.length ? ' · ' + errores.length + ' con error' : ''}</div>
+                ${errores.length ? `<div style="font-size:11px;color:#92400e;margin-top:4px">${errores.slice(0, 8).map(escText).join('<br>')}${errores.length > 8 ? '<br>... +' + (errores.length - 8) + ' más' : ''}</div>` : ''}
+                <div style="font-size:11px;color:#64748b;margin-top:4px">Ya puedes consultar cada código y ver su plano (Acciones → Ver plano del código).</div>
+            </div>`;
+        App.showAlert('✅ ' + subidos + ' planos subidos' + (errores.length ? ', ' + errores.length + ' con error' : ''));
+        if (btn) { btn.disabled = true; btn.textContent = 'Subir planos'; }
+        this.filter();
+    },
+
+    verPlano(codigo) {
+        this._cerrarMenus();
+        window.open('/api/produccion/codigos/' + encodeURIComponent(codigo) + '/plano', '_blank');
+    },
 
     async save() {
         const codigo = document.getElementById('codCodigo').value.trim();

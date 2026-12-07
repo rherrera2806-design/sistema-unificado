@@ -6,6 +6,8 @@ App.registerModule('prod_recetas', {
     materias: [],
     editingId: null,
     _procesosTemporales: [],
+    _gruposAbiertos: new Set(),
+    _gruposPagina: 80,
 
     // ── Permisos del modulo ──────────────────────────────────────────────────
     // Claves REALES del backend (api/src/routes/produccionConfig.js, MOD='prod_config'):
@@ -316,7 +318,7 @@ App.registerModule('prod_recetas', {
             (this.codigos || []).forEach(c => { this._descMap[String(c.codigo)] = c.descripcion || ''; });
             this.populateModalSelects();
             this.renderStats();
-            this.renderTable(this.recetas);
+            this.renderTable(this.recetas, false);
         } catch(e) { console.error('Error loading recetas:', e); }
     },
 
@@ -354,16 +356,18 @@ App.registerModule('prod_recetas', {
                 ((this._descMap && this._descMap[String(r.codigo_sap_padre)]) || '').toLowerCase().includes(search)
             );
         }
-        this.renderTable(filtered);
+        this.renderTable(filtered, !!search);
     },
 
     limpiarFiltros() {
         const s = document.getElementById('recFilterSearch'); if (s) s.value = '';
         const r = document.getElementById('recFilterRuta'); if (r) r.value = '';
-        this.renderTable(this.recetas);
+        this.renderTable(this.recetas, false);
     },
 
-    renderTable(recetas) {
+    renderTable(recetas, expandir) {
+        this._ultimaLista = recetas || this.recetas;
+        this._ultimoExpandir = !!expandir;
         const tbody = document.getElementById('recTable');
         const cardsMobile = document.getElementById('recCardsMobile');
         const count = document.getElementById('recCount');
@@ -414,7 +418,15 @@ App.registerModule('prod_recetas', {
         let html = '';
         let cardsHtml = '';
 
-        for (const [padre, items] of Object.entries(grupos)) {
+        // Grupos colapsados: con ~4.000 códigos la tabla pesa si se despliega
+        // todo; el buscador abre automáticamente los resultados.
+        const gruposArr = Object.entries(grupos);
+        const filtrando = !!expandir;
+        const limite = filtrando ? gruposArr.length : (this._gruposPagina || 80);
+        const visibles = gruposArr.slice(0, limite);
+
+        for (const [padre, items] of visibles) {
+            const abierto = filtrando || this._gruposAbiertos.has(String(padre));
             const customRoutes = items.filter(r => Array.isArray(r.procesos_especificos_json) && r.procesos_especificos_json.length > 0);
             const familiaNombre = items.find(r => r.nombre_familia)?.nombre_familia;
             const desc = descMap[String(padre)];
@@ -423,15 +435,36 @@ App.registerModule('prod_recetas', {
             if (familiaNombre) subtitleParts.push('Familia: ' + escapeHtml(familiaNombre));
             if (customRoutes.length > 0) subtitleParts.push('<span style="color:#7c3aed;font-weight:700">' + customRoutes.length + ' con ruta custom</span>');
             const subtitle = subtitleParts.length ? ' - ' + subtitleParts.join(' · ') : '';
+            const tienePlano = !!(this._planos && this._planos[String(padre).toLowerCase()]);
 
-            html += `<tr class="prec-row" style="background:#f8fafc;line-height:1.3"><td colspan="7" style="padding:6px 12px"><strong style="color:var(--primary)">${escapeHtml(padre)}</strong><span style="font-size:11px;color:var(--text);font-weight:400">${subtitle}</span> <span style="font-size:11px;color:var(--text-light)">(${items.length} ${items.length === 1 ? 'receta' : 'recetas'})</span>${perm.crear ? ` <span onclick="App.modules.prod_recetas.nuevaRecetaPara('${escJs(padre)}')" title="Agregar otra materia prima a este código" style="cursor:pointer;background:#e0e7ff;color:#3730a3;padding:2px 9px;border-radius:10px;font-size:10px;font-weight:700">＋ Agregar MP</span>` : ''}${this._planos && this._planos[String(padre).toLowerCase()] ? ` <span onclick="App.modules.prod_recetas.verPlanoCodigo('${escJs(padre)}')" title="Ver el plano de este código" style="cursor:pointer;background:#0f172a;color:#fff;padding:2px 9px;border-radius:10px;font-size:10px;font-weight:700">📎 Ver plano</span>` : ''}</td></tr>`;
+            const acciones = `<span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap" onclick="event.stopPropagation()">
+                <button class="rec-amenu-btn" title="Ver la receta completa del código" onclick="App.modules.prod_recetas.verRecetaCodigo('${escJs(padre)}')">👁 Ver receta</button>
+                ${perm.crear ? `<button class="rec-amenu-btn" title="Agregar otra materia prima a este código" onclick="App.modules.prod_recetas.nuevaRecetaPara('${escJs(padre)}')">＋ Agregar MP</button>` : ''}
+                ${tienePlano ? `<button class="rec-amenu-btn" title="Ver el plano de este código" onclick="App.modules.prod_recetas.verPlanoCodigo('${escJs(padre)}')">📎 Ver plano</button>` : ''}
+                ${perm.eliminar ? `<button class="rec-amenu-btn" style="color:#dc2626" title="Eliminar todas las recetas de este código" onclick="App.modules.prod_recetas.deleteCodigo('${escJs(padre)}')">🗑</button>` : ''}
+            </span>`;
+
+            html += `<tr class="prec-row" style="background:#f8fafc;line-height:1.3;cursor:pointer" onclick="App.modules.prod_recetas.toggleGrupo('${escJs(padre)}')">
+                <td colspan="7" style="padding:7px 12px">
+                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                        <span style="font-size:11px;color:#64748b;width:14px;flex-shrink:0">${abierto ? '▾' : '▸'}</span>
+                        <strong style="color:var(--primary)">${escapeHtml(padre)}</strong>
+                        <span style="font-size:11px;color:var(--text);font-weight:400">${subtitle}</span>
+                        <span style="font-size:11px;color:var(--text-light)">(${items.length} ${items.length === 1 ? 'receta' : 'recetas'})</span>
+                        ${acciones}
+                    </div>
+                </td></tr>`;
 
             cardsHtml += `<div style="background:#f8fafc;border-radius:8px;padding:10px 12px;margin-bottom:8px;border-left:3px solid var(--primary)">
-                <div style="font-weight:700;font-size:13px;color:var(--primary);margin-bottom:2px">${escapeHtml(padre)}</div>
-                <div style="font-size:11px;color:#64748b;margin-bottom:6px">${subtitle || items.length + ' recetas'}</div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span style="cursor:pointer;font-size:11px;color:#64748b" onclick="App.modules.prod_recetas.toggleGrupo('${escJs(padre)}')">${abierto ? '▾' : '▸'}</span>
+                    <div style="font-weight:700;font-size:13px;color:var(--primary)">${escapeHtml(padre)}</div>
+                    ${acciones}
+                </div>
+                <div style="font-size:11px;color:#64748b;margin-top:4px">${subtitle || items.length + ' recetas'}</div>
             </div>`;
 
-            items.forEach(r => {
+            if (abierto) items.forEach(r => {
                 const rutaHtml = getRutaHtml(r);
                 const tienePlano = !!(this._planos && this._planos[String(r.codigo_sap_padre).toLowerCase()]);
                 html += `<tr class="prec-row" style="line-height:1.3">
@@ -441,15 +474,10 @@ App.registerModule('prod_recetas', {
                     <td style="padding:6px 12px;text-align:right"><strong>${Number(r.cantidad || 1).toLocaleString('es-CL', { maximumFractionDigits: 2 })}</strong></td>
                     <td style="padding:6px 12px;text-align:right">${r.ancho ? '<span style="background:#f3e8ff;color:#7c3aed;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">' + Number(Math.round(r.ancho)).toLocaleString('es-CL') + ' mm</span>' : '<span style="color:#cbd5e1">-</span>'}</td>
                     <td style="padding:6px 12px;text-align:right">${r.alto ? '<span style="background:#ede9fe;color:#5b21b6;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">' + Number(Math.round(r.alto)).toLocaleString('es-CL') + ' mm</span>' : '<span style="color:#cbd5e1">-</span>'}</td>
-                    <td style="padding:6px 12px;white-space:nowrap">${puedeEditar ? `
-                        <div class="rec-amenu"><button class="rec-amenu-btn" onclick="App.modules.prod_recetas.toggleAcciones(event)">Acciones ▾</button>
-                        <div class="rec-amenu-drop">
-                            <div class="it" onclick="App.modules.prod_recetas.verReceta(${r.id})">👁 Ver receta</div>
-                            ${perm.editar ? `<div class="it" onclick="App.modules.prod_recetas.edit(${r.id})">✏️ Editar receta</div>` : ''}
-                            ${tienePlano ? `<div class="it" onclick="App.modules.prod_recetas.verPlanoCodigo('${escJs(r.codigo_sap_padre)}')">👁 Ver plano del código</div>` : ''}
-                            ${perm.eliminar ? `<div class="sep"></div>
-                            <div class="it danger" onclick="App.modules.prod_recetas.delete(${r.id})">🗑 Eliminar receta</div>` : ''}
-                        </div></div>` : ''}</td>
+                    <td style="padding:6px 12px;white-space:nowrap">${puedeEditar ? `<span style="display:inline-flex;gap:4px">
+                        ${perm.editar ? `<button class="rec-amenu-btn" title="Editar esta materia prima" onclick="App.modules.prod_recetas.edit(${r.id})">✏️</button>` : ''}
+                        ${perm.eliminar ? `<button class="rec-amenu-btn" style="color:#dc2626" title="Eliminar esta materia prima" onclick="App.modules.prod_recetas.delete(${r.id})">🗑</button>` : ''}
+                    </span>` : ''}</td>
                 </tr>`;
 
                 cardsHtml += `<div class="rec-mcard">
@@ -469,22 +497,124 @@ App.registerModule('prod_recetas', {
                         </div>
                         <div style="display:flex;gap:4px;flex-shrink:0">
                             ${puedeEditar ? `
-                            <div class="rec-amenu"><button class="rec-amenu-btn" onclick="App.modules.prod_recetas.toggleAcciones(event)">Acciones ▾</button>
-                            <div class="rec-amenu-drop">
-                                <div class="it" onclick="App.modules.prod_recetas.verReceta(${r.id})">👁 Ver receta</div>
-                                ${perm.editar ? `<div class="it" onclick="App.modules.prod_recetas.edit(${r.id})">✏️ Editar receta</div>` : ''}
-                                ${tienePlano ? `<div class="it" onclick="App.modules.prod_recetas.verPlanoCodigo('${escJs(r.codigo_sap_padre)}')">👁 Ver plano del código</div>` : ''}
-                                ${perm.eliminar ? `<div class="sep"></div>
-                                <div class="it danger" onclick="App.modules.prod_recetas.delete(${r.id})">🗑 Eliminar receta</div>` : ''}
-                            </div></div>` : ''}
+                            <div style="display:inline-flex;gap:4px">
+                                ${perm.editar ? `<button class="rec-amenu-btn" title="Editar esta materia prima" onclick="App.modules.prod_recetas.edit(${r.id})">✏️</button>` : ''}
+                                ${perm.eliminar ? `<button class="rec-amenu-btn" style="color:#dc2626" title="Eliminar esta materia prima" onclick="App.modules.prod_recetas.delete(${r.id})">🗑</button>` : ''}
+                            </div>` : ''}
                         </div>
                     </div>
                 </div>`;
             });
         }
 
+        if (gruposArr.length > visibles.length) {
+            const quedan = gruposArr.length - visibles.length;
+            html += `<tr class="prec-row"><td colspan="7" style="text-align:center;padding:12px"><button class="rec-amenu-btn" onclick="App.modules.prod_recetas.mostrarMasGrupos()">Mostrar más códigos (quedan ${quedan})</button></td></tr>`;
+            cardsHtml += `<div style="text-align:center;padding:10px"><button class="rec-amenu-btn" onclick="App.modules.prod_recetas.mostrarMasGrupos()">Mostrar más códigos (${quedan})</button></div>`;
+        }
+
         tbody.innerHTML = html;
         if (cardsMobile) cardsMobile.innerHTML = cardsHtml;
+    },
+
+    // Abre/cierra las materias primas de un código (acordeón)
+    toggleGrupo(padre) {
+        const k = String(padre);
+        if (this._gruposAbiertos.has(k)) this._gruposAbiertos.delete(k);
+        else this._gruposAbiertos.add(k);
+        this.renderTable(this._ultimaLista || this.recetas, this._ultimoExpandir);
+    },
+
+    mostrarMasGrupos() {
+        this._gruposPagina = (this._gruposPagina || 80) + 80;
+        this.renderTable(this._ultimaLista || this.recetas, this._ultimoExpandir);
+    },
+
+    // Receta COMPLETA del código: todas sus materias primas + rutas + plano
+    verRecetaCodigo(padre) {
+        const items = (this.recetas || []).filter(r => String(r.codigo_sap_padre) === String(padre));
+        if (!items.length) return;
+        const cod = (this.codigos || []).find(c => String(c.codigo) === String(padre));
+        const desc = cod ? (cod.descripcion || '') : '';
+        const fam = items.find(r => r.nombre_familia)?.nombre_familia || '';
+        const estMap = {};
+        (this.estaciones || []).forEach(e => {
+            estMap[e.id] = e;
+            if (e.orden_secuencia_defecto != null) estMap['o' + e.orden_secuencia_defecto] = e;
+        });
+        const rutaDe = (r) => {
+            const procs = Array.isArray(r.procesos_especificos_json) ? r.procesos_especificos_json : [];
+            if (procs.length > 0) {
+                return procs.map((id, i) => {
+                    const e = estMap[id] || estMap['o' + id];
+                    return '<span style="display:inline-flex;align-items:center;gap:3px;background:#7c3aed15;color:#7c3aed;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:600;margin-right:3px"><span style="font-size:10px;opacity:0.7">' + (i + 1) + '</span>' + escapeHtml(e ? e.nombre_estacion : ('#' + id)) + '</span>';
+                }).join('');
+            }
+            return r.nombre_familia ? '<span style="color:#16a34a;font-size:11px">Familia: ' + escapeHtml(r.nombre_familia) + '</span>' : '<span style="color:#cbd5e1">-</span>';
+        };
+        const tienePlano = !!(this._planos && this._planos[String(padre).toLowerCase()]);
+        const perm = this._perm();
+        let ov = document.getElementById('recVerOverlay');
+        if (!ov) {
+            ov = document.createElement('div');
+            ov.id = 'recVerOverlay';
+            ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:99;align-items:center;justify-content:center;background:rgba(15,23,42,.5);backdrop-filter:blur(4px)';
+            ov.addEventListener('click', () => { ov.style.display = 'none'; });
+            document.body.appendChild(ov);
+        }
+        ov.innerHTML = `
+            <div style="background:#fff;border-radius:16px;width:94%;max-width:860px;max-height:86vh;overflow:auto;box-shadow:0 20px 60px rgba(15,23,42,.3)" onclick="event.stopPropagation()">
+                <div style="padding:16px 22px;border-bottom:1px solid #e4e9f0;display:flex;align-items:center;justify-content:space-between;gap:10px">
+                    <div>
+                        <h3 style="margin:0;font-size:15px;font-weight:700">Receta BOM · ${escapeHtml(String(padre))}</h3>
+                        <div style="font-size:11px;color:#64748b;margin-top:2px">${escapeHtml(desc)}${fam ? ' · Familia: ' + escapeHtml(fam) : ''} · ${items.length} materia${items.length === 1 ? '' : 's'} prima${items.length === 1 ? '' : 's'}</div>
+                    </div>
+                    <button onclick="document.getElementById('recVerOverlay').style.display='none'" style="width:28px;height:28px;border-radius:8px;border:none;background:#f1f5f9;color:#64748b;cursor:pointer">✕</button>
+                </div>
+                <div style="padding:14px 22px">
+                    <table style="width:100%;border-collapse:collapse;font-size:12px">
+                        <thead><tr>
+                            <th style="text-align:left;padding:7px 8px;border-bottom:1px solid #e4e9f0;font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:#8494a8">Materia Prima</th>
+                            <th style="text-align:right;padding:7px 8px;border-bottom:1px solid #e4e9f0;font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:#8494a8">Cant.</th>
+                            <th style="text-align:right;padding:7px 8px;border-bottom:1px solid #e4e9f0;font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:#8494a8">Ancho</th>
+                            <th style="text-align:right;padding:7px 8px;border-bottom:1px solid #e4e9f0;font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:#8494a8">Alto</th>
+                            <th style="text-align:left;padding:7px 8px;border-bottom:1px solid #e4e9f0;font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:#8494a8">Ruta de procesos</th>
+                        </tr></thead>
+                        <tbody>
+                        ${items.map(r => `<tr>
+                            <td style="padding:7px 8px;border-bottom:1px solid #f1f5f9"><span style="background:#dbeafe;color:#1e40af;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">${escapeHtml(r.codigo_mp || '-')}</span> ${r.mp_nombre ? escapeHtml(r.mp_nombre) : ''}${r.espesor_mm ? ' <span style="background:#f1f5f9;color:#334155;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;border:1px solid #e2e8f0">' + Number(r.espesor_mm).toLocaleString('es-CL', { maximumFractionDigits: 2 }) + ' mm</span>' : ''}</td>
+                            <td style="padding:7px 8px;border-bottom:1px solid #f1f5f9;text-align:right">${Number(r.cantidad || 1).toLocaleString('es-CL', { maximumFractionDigits: 2 })}</td>
+                            <td style="padding:7px 8px;border-bottom:1px solid #f1f5f9;text-align:right">${r.ancho ? Number(Math.round(r.ancho)).toLocaleString('es-CL') + ' mm' : '-'}</td>
+                            <td style="padding:7px 8px;border-bottom:1px solid #f1f5f9;text-align:right">${r.alto ? Number(Math.round(r.alto)).toLocaleString('es-CL') + ' mm' : '-'}</td>
+                            <td style="padding:7px 8px;border-bottom:1px solid #f1f5f9">${rutaDe(r)}</td>
+                        </tr>`).join('')}
+                        </tbody>
+                    </table>
+                </div>
+                <div style="padding:14px 22px 18px;display:flex;gap:8px;justify-content:flex-end;border-top:1px solid #e4e9f0;flex-wrap:wrap">
+                    <button class="btn btn-outline" onclick="document.getElementById('recVerOverlay').style.display='none'">Cerrar</button>
+                    ${tienePlano ? `<button class="btn btn-outline" onclick="App.modules.prod_recetas.verPlanoCodigo('${escJs(padre)}')">📎 Ver plano</button>` : ''}
+                    ${perm.crear ? `<button class="btn btn-primary" onclick="document.getElementById('recVerOverlay').style.display='none';App.modules.prod_recetas.nuevaRecetaPara('${escJs(padre)}')">＋ Agregar MP</button>` : ''}
+                </div>
+            </div>`;
+        ov.style.display = 'flex';
+    },
+
+    // Elimina TODAS las recetas (materias primas) de un código
+    deleteCodigo(padre) {
+        const items = (this.recetas || []).filter(r => String(r.codigo_sap_padre) === String(padre));
+        if (!items.length) return;
+        this._confirmar('Eliminar receta del código',
+            `Se eliminarán <strong>las ${items.length} receta${items.length === 1 ? '' : 's'}</strong> del código <strong>${escapeHtml(String(padre))}</strong>.<br><br>La importación SAP volverá a rechazarlo hasta recrear su receta.`,
+            'Eliminar todas', async () => {
+                try {
+                    for (const r of items) {
+                        await apiJson(await fetch('/api/produccion/recetas-bom/' + r.id, { method: 'DELETE', headers: this._headers() }));
+                    }
+                    App.toast('Receta del código eliminada');
+                    await this.load();
+                } catch (e) { App.showAlert('Error: ' + e.message, 'danger'); }
+            });
     },
 
     // Nueva receta con el codigo SAP ya escrito (agregar otra MP al codigo)
@@ -950,23 +1080,23 @@ App.registerModule('prod_recetas', {
         App.showAlert(rows.length + ' recetas exportadas. Edita en Excel y vuelve a Importar: las filas con ID se actualizan.');
     },
 
+    // Plantilla XLSX con el formato exacto que lee el import (sin columnas
+    // decorativas: la familia se resuelve sola desde el código)
     downloadTemplate() {
-        const headers = ['Codigo SAP', 'Codigo MP', 'Cantidad', 'Familia', 'Estaciones', 'Ancho', 'Alto'];
-        const example = [
-            ['500', 'MP-001', '1', 'TEMPLADO', '', '', ''],
-            ['500', 'MP-002', '2', 'TEMPLADO', '', '', ''],
-            ['501', 'MP-001', '1', 'TERMO', '', '', ''],
-            ['502', 'MP-003', '1', '', '1,3,5', '1200', '800'],
-            ['503', 'MP-001', '1', 'CARROCERO', '1,2,4,7,8', '1500', '1000']
+        const XLSXLib = window.XLSX;
+        if (!XLSXLib) { App.showAlert('Librería XLSX no cargada', 'danger'); return; }
+        const rows = [
+            { 'Codigo SAP': '500', 'Codigo MP': 'MP-001', 'Cantidad': 1, 'Estaciones': '', 'Ancho': '', 'Alto': '' },
+            { 'Codigo SAP': '500', 'Codigo MP': 'MP-002', 'Cantidad': 2, 'Estaciones': '', 'Ancho': '', 'Alto': '' },
+            { 'Codigo SAP': '501', 'Codigo MP': 'MP-001', 'Cantidad': 1, 'Estaciones': '', 'Ancho': '', 'Alto': '' },
+            { 'Codigo SAP': '502', 'Codigo MP': 'MP-003', 'Cantidad': 1, 'Estaciones': '1,3,5', 'Ancho': 1200, 'Alto': 800 },
+            { 'Codigo SAP': '503', 'Codigo MP': 'MP-001', 'Cantidad': 1, 'Estaciones': '1,2,4,7,8', 'Ancho': 1500, 'Alto': 1000 }
         ];
-        const csvContent = [headers, ...example].map(row => row.join(',')).join('\n');
-        const blob = new Blob(['\ufeff' + csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'plantilla_recetas_bom.csv';
-        a.click();
-        URL.revokeObjectURL(url);
+        const ws = XLSXLib.utils.json_to_sheet(rows);
+        ws['!cols'] = [{ wch: 14 }, { wch: 12 }, { wch: 9 }, { wch: 22 }, { wch: 9 }, { wch: 9 }];
+        const wb = XLSXLib.utils.book_new();
+        XLSXLib.utils.book_append_sheet(wb, ws, 'Plantilla');
+        XLSXLib.writeFile(wb, 'plantilla_recetas_bom.xlsx');
     }
 });
 
