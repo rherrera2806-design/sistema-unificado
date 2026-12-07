@@ -67,12 +67,17 @@ const getCodigos = async (search, limit) => {
     // JOIN agregado en vez de subconsulta correlacionada por fila: antes cada
     // código ejecutaba su propio COUNT contra recetas_bom (lento con catálogos
     // grandes). Además el conteo ahora ignora mayúsculas/espacios.
-    let sql = `SELECT c.*, COALESCE(rb.recetas_count, 0) AS recetas_count
+    let sql = `SELECT c.*, COALESCE(rb.recetas_count, 0) AS recetas_count, fs.nombre_familia AS familia_padre
         FROM produccion_codigos c
         LEFT JOIN (
             SELECT LOWER(TRIM(codigo_sap_padre)) AS k, COUNT(*)::int AS recetas_count
             FROM recetas_bom GROUP BY 1
-        ) rb ON rb.k = LOWER(TRIM(c.codigo))`;
+        ) rb ON rb.k = LOWER(TRIM(c.codigo))
+        LEFT JOIN (
+            SELECT DISTINCT ON (LOWER(TRIM(s.nombre))) LOWER(TRIM(s.nombre)) AS k, f.nombre_familia
+            FROM familia_subfamilias s
+            LEFT JOIN familias_producto f ON f.id = s.familia_id
+        ) fs ON fs.k = LOWER(TRIM(c.familia))`;
     const params = [];
     if (search) {
         sql += ' WHERE c.codigo ILIKE $1 OR c.descripcion ILIKE $1 OR c.grupo ILIKE $1 OR c.familia ILIKE $1';

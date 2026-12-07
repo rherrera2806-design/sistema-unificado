@@ -70,7 +70,8 @@ App.registerModule('prod_codigos', {
                     <input type="text" id="codFilterSearch" placeholder="Buscar código o descripción..." oninput="App.modules.prod_codigos.filter()">
                 </div>
                 <select id="codFilterGrupo" onchange="App.modules.prod_codigos.onGrupoChange()"><option value="">Todos los grupos</option></select>
-                <select id="codFilterFamilia" onchange="App.modules.prod_codigos.filter()"><option value="">Todas las familias</option></select>
+                <select id="codFilterFamilia" onchange="App.modules.prod_codigos.onFamiliaFilterChange()"><option value="">Todas las familias</option></select>
+                <select id="codFilterSubfamilia" onchange="App.modules.prod_codigos.filter()"><option value="">Todas las subfamilias</option></select>
                 <span class="pc-flimpiar" onclick="App.modules.prod_codigos.limpiarFiltros()">Limpiar filtros</span>
                 <span class="pc-count" id="codCount"></span>
             </div>
@@ -79,9 +80,9 @@ App.registerModule('prod_codigos', {
                 <div class="pc-table-wrap">
                     <table class="pc-table">
                         <thead><tr>
-                            <th>Código</th><th>Descripción</th><th>Grupo</th><th>Familia</th><th>Recetas</th><th class="th-acc">Acciones</th>
+                            <th>Código</th><th>Descripción</th><th>Grupo</th><th>Familia</th><th>Subfamilia</th><th>Recetas</th><th class="th-acc">Acciones</th>
                         </tr></thead>
-                        <tbody id="codTable"><tr><td colspan="6" class="pc-loading">Cargando códigos...</td></tr></tbody>
+                        <tbody id="codTable"><tr><td colspan="7" class="pc-loading">Cargando códigos...</td></tr></tbody>
                     </table>
                 </div>
                 <div id="codCardsMobile" class="pc-cards-mobile"></div>
@@ -98,7 +99,8 @@ App.registerModule('prod_codigos', {
                         <div class="pc-field"><label>Descripción</label>
                             <input id="codDescripcion" placeholder="Ej: PUERTA MP SENIOR G7 ELECTRICO"></div>
                         <div class="pc-field"><label>Grupo</label><select id="codGrupo"></select></div>
-                        <div class="pc-field"><label>Familia</label><select id="codFamilia"></select></div>
+                        <div class="pc-field"><label>Familia</label><select id="codFamiliaReal" onchange="App.modules.prod_codigos.onFamiliaRealChange()"></select></div>
+                        <div class="pc-field"><label>Subfamilia</label><select id="codFamilia" onchange="App.modules.prod_codigos.onSubfamiliaChange()"></select></div>
                         <div class="pc-hint" id="codFormHint">Al guardar, el código quedará disponible para las Recetas BOM y la importación SAP.</div>
                     </div>
                     <div class="pc-modal-foot">
@@ -162,12 +164,28 @@ App.registerModule('prod_codigos', {
             ]);
             if (!res.ok) throw new Error('HTTP ' + res.status);
             this.codigos = await res.json();
+            // Catalogo de Configuracion > Familias: subfamilia -> familia real
+            this._familiasReales = [];
+            this._subfamFamilia = {};
+            try {
+                const [famRes, subRes] = await Promise.all([
+                    fetch('/api/produccion/familias', { headers }),
+                    fetch('/api/produccion/subfamilias', { headers })
+                ]);
+                const familias = famRes.ok ? await famRes.json() : [];
+                const subs = subRes.ok ? await subRes.json() : [];
+                this._familiasReales = familias.map(f => f.nombre_familia).filter(Boolean).sort();
+                this._catalogoSubs = subs.filter(s => s.nombre);
+                for (const s of subs) {
+                    if (s.nombre) this._subfamFamilia[String(s.nombre).trim().toLowerCase()] = s.nombre_familia || '';
+                }
+            } catch (e) { /* el modulo funciona sin el catalogo */ }
             const capGrupos = capRes.ok ? await capRes.json() : [];
             this._grupoColores = {};
             capGrupos.forEach(g => { this._grupoColores[g.grupo] = g.color || '#2563eb'; });
             this.renderStats();
             this.populateFilters();
-            this._applyFilters(document.getElementById('codFilterGrupo')?.value || '', document.getElementById('codFilterFamilia')?.value || '');
+            this._applyFilters(document.getElementById('codFilterGrupo')?.value || '', document.getElementById('codFilterFamilia')?.value || '', document.getElementById('codFilterSubfamilia')?.value || '');
         } catch (e) {
             console.error('Error loading codigos:', e);
             App.showAlert('Error al cargar códigos: ' + e.message, 'danger');
@@ -178,7 +196,7 @@ App.registerModule('prod_codigos', {
         const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
         set('codTotal', this.codigos.length);
         set('codGrupos', new Set(this.codigos.map(c => c.grupo).filter(Boolean)).size);
-        set('codFamilias', new Set(this.codigos.map(c => c.familia).filter(Boolean)).size);
+        set('codFamilias', new Set(this.codigos.map(c => c.familia_padre || this._famDe(c.familia)).filter(Boolean)).size);
         set('codSinReceta', this.codigos.filter(c => !(parseInt(c.recetas_count) > 0)).length);
     },
 
@@ -194,19 +212,40 @@ App.registerModule('prod_codigos', {
         this._updateFamiliasFilter();
     },
 
+    // Familia real (Configuracion > Familias) a la que pertenece una subfamilia
+    _famDe(sub) {
+        return this._subfamFamilia[String(sub || '').trim().toLowerCase()] || '';
+    },
+
     _updateFamiliasFilter() {
         const grupo = document.getElementById('codFilterGrupo')?.value || '';
         const familiaSel = document.getElementById('codFilterFamilia');
-        if (!familiaSel) return;
-        const actual = familiaSel.value;
+        const subSel = document.getElementById('codFilterSubfamilia');
         const filtered = grupo ? this.codigos.filter(c => c.grupo === grupo) : this.codigos;
-        const familias = [...new Set(filtered.map(c => c.familia).filter(Boolean))].sort();
-        familiaSel.innerHTML = '<option value="">Todas las familias</option>' + familias.map(f =>
-            `<option value="${escAttr(f)}" ${f === actual ? 'selected' : ''}>${escText(f)}</option>`
-        ).join('');
+        if (familiaSel) {
+            const actual = familiaSel.value;
+            const familias = [...new Set(filtered.map(c => c.familia_padre || this._famDe(c.familia)).filter(Boolean))].sort();
+            familiaSel.innerHTML = '<option value="">Todas las familias</option>' + familias.map(f =>
+                `<option value="${escAttr(f)}" ${f === actual ? 'selected' : ''}>${escText(f)}</option>`
+            ).join('');
+        }
+        if (subSel) {
+            const actual = subSel.value;
+            const familiaReal = familiaSel ? familiaSel.value : '';
+            const base = familiaReal ? filtered.filter(c => (c.familia_padre || this._famDe(c.familia)) === familiaReal) : filtered;
+            const subs = [...new Set(base.map(c => c.familia).filter(Boolean))].sort();
+            subSel.innerHTML = '<option value="">Todas las subfamilias</option>' + subs.map(f =>
+                `<option value="${escAttr(f)}" ${f === actual ? 'selected' : ''}>${escText(f)}</option>`
+            ).join('');
+        }
     },
 
     onGrupoChange() {
+        this._updateFamiliasFilter();
+        this.filter();
+    },
+
+    onFamiliaFilterChange() {
         this._updateFamiliasFilter();
         this.filter();
     },
@@ -215,6 +254,7 @@ App.registerModule('prod_codigos', {
         const s = document.getElementById('codFilterSearch'); if (s) s.value = '';
         const g = document.getElementById('codFilterGrupo'); if (g) g.value = '';
         const f = document.getElementById('codFilterFamilia'); if (f) f.value = '';
+        const sf = document.getElementById('codFilterSubfamilia'); if (sf) sf.value = '';
         this._updateFamiliasFilter();
         this.filter();
     },
@@ -225,16 +265,18 @@ App.registerModule('prod_codigos', {
         this._filterTimer = setTimeout(() => {
             this._applyFilters(
                 document.getElementById('codFilterGrupo')?.value || '',
-                document.getElementById('codFilterFamilia')?.value || ''
+                document.getElementById('codFilterFamilia')?.value || '',
+                document.getElementById('codFilterSubfamilia')?.value || ''
             );
         }, 80);
     },
 
-    _applyFilters(grupo, familia) {
+    _applyFilters(grupo, familia, subfamilia) {
         const search = (document.getElementById('codFilterSearch')?.value || '').trim().toLowerCase();
         let filtered = this.codigos;
         if (grupo) filtered = filtered.filter(c => c.grupo === grupo);
-        if (familia) filtered = filtered.filter(c => c.familia === familia);
+        if (familia) filtered = filtered.filter(c => (c.familia_padre || this._famDe(c.familia)) === familia);
+        if (subfamilia) filtered = filtered.filter(c => c.familia === subfamilia);
         if (search) {
             filtered = filtered.filter(c =>
                 (c.codigo || '').toLowerCase().includes(search)
@@ -253,7 +295,7 @@ App.registerModule('prod_codigos', {
         const puedeEditar = perm.editar || perm.eliminar;
 
         if (!codigos.length) {
-            tbody.innerHTML = '<tr><td colspan="6" class="pc-loading">Sin resultados</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="pc-loading">Sin resultados</td></tr>';
             if (cardsMobile) cardsMobile.innerHTML = '<div class="pc-loading">Sin resultados</div>';
             return;
         }
@@ -286,6 +328,7 @@ App.registerModule('prod_codigos', {
                 <td class="c-cod"><strong>${escText(c.codigo)}</strong></td>
                 <td class="c-desc">${escText(c.descripcion || '—')}</td>
                 <td>${grupoBadge(c.grupo)}</td>
+                <td>${familiaBadge(c.familia_padre || this._famDe(c.familia))}</td>
                 <td>${familiaBadge(c.familia)}</td>
                 <td class="c-rec">${recetasBadge(c)}</td>
                 <td class="c-acc">${acciones(c)}</td>
@@ -296,14 +339,14 @@ App.registerModule('prod_codigos', {
                 <div class="pc-mcard">
                     <div class="t1"><strong>${escText(c.codigo)}</strong>${recetasBadge(c)}</div>
                     <div class="sub2">${escText(c.descripcion || '—')}</div>
-                    <div class="badges">${grupoBadge(c.grupo)} ${familiaBadge(c.familia)}</div>
+                    <div class="badges">${grupoBadge(c.grupo)} ${familiaBadge(c.familia_padre || this._famDe(c.familia))} ${familiaBadge(c.familia)}</div>
                     <div class="acc">${acciones(c)}</div>
                 </div>`).join('');
         }
     },
 
     // ---------------- Modal crear / editar ----------------
-    async _populateGrupoFamilia(selectedGrupo, selectedFamilia) {
+    async _populateGrupoFamilia(selectedGrupo, selectedFamilia, selectedFamiliaReal) {
         let capGrupos = [];
         try {
             // /all: incluye los grupos INACTIVOS (ej: Servicios) - un codigo puede
@@ -339,23 +382,57 @@ App.registerModule('prod_codigos', {
             gSel.onchange = () => { this._filterFamiliasByGrupo(); applyGrupoColor(); };
             applyGrupoColor();
         }
+        // FAMILIA real (Configuracion > Familias): preselecciona la de la subfamilia
+        const rSel = document.getElementById('codFamiliaReal');
+        if (rSel) {
+            const curReal = selectedFamiliaReal || this._famDe(selectedFamilia) || '';
+            const usadas = [...new Set((this.codigos || []).map(c => c.familia_padre || this._famDe(c.familia)).filter(Boolean))];
+            const familias = [...new Set([...(this._familiasReales || []), ...usadas])].sort();
+            rSel.innerHTML = '<option value="">-- Sin familia --</option>'
+                + familias.map(f => `<option value="${escAttr(f)}" ${f === curReal ? 'selected' : ''}>${escText(f)}</option>`).join('');
+            if (curReal && !familias.includes(curReal)) rSel.innerHTML += `<option value="${escAttr(curReal)}" selected>${escText(curReal)}</option>`;
+        }
         this._filterFamiliasByGrupo(selectedFamilia);
+    },
+
+    // Al elegir FAMILIA se filtran las subfamilias de esa familia
+    onFamiliaRealChange() {
+        this._filterFamiliasByGrupo();
+    },
+
+    // Al elegir SUBFAMILIA se completa su familia (si esta en el catalogo)
+    onSubfamiliaChange() {
+        const fSel = document.getElementById('codFamilia');
+        const rSel = document.getElementById('codFamiliaReal');
+        const fam = this._famDe(fSel ? fSel.value : '');
+        if (fam && rSel && rSel.value !== fam) {
+            rSel.value = fam;
+            this._filterFamiliasByGrupo(fSel.value);
+        }
     },
 
     _filterFamiliasByGrupo(selectedFamilia) {
         const gSel = document.getElementById('codGrupo');
         const fSel = document.getElementById('codFamilia');
+        const rSel = document.getElementById('codFamiliaReal');
         if (!fSel) return;
         const grupo = gSel ? gSel.value : '';
+        const famReal = rSel ? rSel.value : '';
         const all = this.codigos || [];
-        let familias;
-        if (grupo && this._grupoFamilias && this._grupoFamilias[grupo]) {
-            familias = [...this._grupoFamilias[grupo]].sort();
-        } else {
-            familias = [...new Set(all.map(c => c.familia).filter(Boolean))].sort();
+        // Opciones: subfamilias del catalogo (de la familia elegida) + las ya usadas
+        const opciones = new Set();
+        for (const s of (this._catalogoSubs || [])) {
+            if (s.nombre && (!famReal || s.nombre_familia === famReal)) opciones.add(s.nombre);
         }
+        for (const c of all) {
+            if (!c.familia) continue;
+            if (grupo && c.grupo !== grupo) continue;
+            if (famReal && (c.familia_padre || this._famDe(c.familia)) !== famReal) continue;
+            opciones.add(c.familia);
+        }
+        const familias = [...opciones].sort();
         const cur = selectedFamilia || fSel.value || '';
-        fSel.innerHTML = '<option value="">-- Seleccionar familia --</option>'
+        fSel.innerHTML = '<option value="">-- Seleccionar subfamilia --</option>'
             + familias.map(f => `<option value="${escAttr(f)}" ${f === cur ? 'selected' : ''}>${escText(f)}</option>`).join('');
         if (cur && !familias.includes(cur)) fSel.innerHTML += `<option value="${escAttr(cur)}" selected>${escText(cur)}</option>`;
     },
@@ -368,7 +445,7 @@ App.registerModule('prod_codigos', {
         document.getElementById('codDescripcion').value = '';
         document.getElementById('codErrCodigo').style.display = 'none';
         document.getElementById('codFormHint').textContent = 'Al guardar, el código quedará disponible para las Recetas BOM y la importación SAP.';
-        await this._populateGrupoFamilia('', '');
+        await this._populateGrupoFamilia('', '', '');
         document.getElementById('codCreateModal').style.display = 'flex';
     },
 
@@ -381,8 +458,8 @@ App.registerModule('prod_codigos', {
         document.getElementById('codCodigo').disabled = true;
         document.getElementById('codDescripcion').value = c.descripcion || '';
         document.getElementById('codErrCodigo').style.display = 'none';
-        document.getElementById('codFormHint').textContent = 'El código SAP no se puede cambiar; sí su descripción, grupo y familia.';
-        await this._populateGrupoFamilia(c.grupo || '', c.familia || '');
+        document.getElementById('codFormHint').textContent = 'El código SAP no se puede cambiar; sí su descripción, grupo, familia y subfamilia.';
+        await this._populateGrupoFamilia(c.grupo || '', c.familia || '', c.familia_padre || '');
         document.getElementById('codCreateModal').style.display = 'flex';
     },
 
