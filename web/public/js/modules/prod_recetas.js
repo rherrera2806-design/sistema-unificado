@@ -311,6 +311,9 @@ App.registerModule('prod_recetas', {
             const planos = planosRes.ok ? await planosRes.json() : [];
             this._planos = {};
             (planos || []).forEach(p => { this._planos[String(p.codigo_sap_padre).toLowerCase()] = true; });
+            // Descripcion del codigo SAP para poder buscar por ella
+            this._descMap = {};
+            (this.codigos || []).forEach(c => { this._descMap[String(c.codigo)] = c.descripcion || ''; });
             this.populateModalSelects();
             this.renderStats();
             this.renderTable(this.recetas);
@@ -347,7 +350,8 @@ App.registerModule('prod_recetas', {
             filtered = filtered.filter(r =>
                 (r.codigo_sap_padre || '').toLowerCase().includes(search) ||
                 (r.codigo_mp || '').toLowerCase().includes(search) ||
-                (r.mp_nombre || '').toLowerCase().includes(search)
+                (r.mp_nombre || '').toLowerCase().includes(search) ||
+                ((this._descMap && this._descMap[String(r.codigo_sap_padre)]) || '').toLowerCase().includes(search)
             );
         }
         this.renderTable(filtered);
@@ -420,7 +424,7 @@ App.registerModule('prod_recetas', {
             if (customRoutes.length > 0) subtitleParts.push('<span style="color:#7c3aed;font-weight:700">' + customRoutes.length + ' con ruta custom</span>');
             const subtitle = subtitleParts.length ? ' - ' + subtitleParts.join(' · ') : '';
 
-            html += `<tr class="prec-row" style="background:#f8fafc;line-height:1.3"><td colspan="7" style="padding:6px 12px"><strong style="color:var(--primary)">${escapeHtml(padre)}</strong><span style="font-size:11px;color:var(--text);font-weight:400">${subtitle}</span> <span style="font-size:11px;color:var(--text-light)">(${items.length} ${items.length === 1 ? 'receta' : 'recetas'})</span>${this._planos && this._planos[String(padre).toLowerCase()] ? ` <span onclick="App.modules.prod_recetas.verPlanoCodigo('${escJs(padre)}')" title="Ver el plano de este código" style="cursor:pointer;background:#0f172a;color:#fff;padding:2px 9px;border-radius:10px;font-size:10px;font-weight:700">📎 Ver plano</span>` : ''}</td></tr>`;
+            html += `<tr class="prec-row" style="background:#f8fafc;line-height:1.3"><td colspan="7" style="padding:6px 12px"><strong style="color:var(--primary)">${escapeHtml(padre)}</strong><span style="font-size:11px;color:var(--text);font-weight:400">${subtitle}</span> <span style="font-size:11px;color:var(--text-light)">(${items.length} ${items.length === 1 ? 'receta' : 'recetas'})</span>${perm.crear ? ` <span onclick="App.modules.prod_recetas.nuevaRecetaPara('${escJs(padre)}')" title="Agregar otra materia prima a este código" style="cursor:pointer;background:#e0e7ff;color:#3730a3;padding:2px 9px;border-radius:10px;font-size:10px;font-weight:700">＋ Agregar MP</span>` : ''}${this._planos && this._planos[String(padre).toLowerCase()] ? ` <span onclick="App.modules.prod_recetas.verPlanoCodigo('${escJs(padre)}')" title="Ver el plano de este código" style="cursor:pointer;background:#0f172a;color:#fff;padding:2px 9px;border-radius:10px;font-size:10px;font-weight:700">📎 Ver plano</span>` : ''}</td></tr>`;
 
             cardsHtml += `<div style="background:#f8fafc;border-radius:8px;padding:10px 12px;margin-bottom:8px;border-left:3px solid var(--primary)">
                 <div style="font-weight:700;font-size:13px;color:var(--primary);margin-bottom:2px">${escapeHtml(padre)}</div>
@@ -483,6 +487,13 @@ App.registerModule('prod_recetas', {
         if (cardsMobile) cardsMobile.innerHTML = cardsHtml;
     },
 
+    // Nueva receta con el codigo SAP ya escrito (agregar otra MP al codigo)
+    nuevaRecetaPara(codigo) {
+        this.showCreateModal();
+        const el = document.getElementById('recCodigoPadre');
+        if (el && codigo) el.value = codigo;
+    },
+
     showCreateModal() {
         this.editingId = null;
         this._procesosTemporales = [];
@@ -497,7 +508,8 @@ App.registerModule('prod_recetas', {
         document.getElementById('recProcesosList').innerHTML = '';
         document.getElementById('recRutaContainer').style.display = 'none';
         this._resetPlano();
-        document.getElementById('recSaveBtn').onclick = () => this.save();
+        this._setFormDisabled(false);
+        this._footerModo('edit', null);
         document.getElementById('recCreateModal').classList.add('show');
     },
 
@@ -601,6 +613,33 @@ App.registerModule('prod_recetas', {
 
     hideCreateModal() { document.getElementById('recCreateModal').classList.remove('show'); },
 
+    // El pie del modal se reconstruye segun el modo. Antes "Ver receta" lo
+    // reemplazaba y destruia el boton Guardar para siempre: al segundo uso
+    // recSaveBtn ya no existia, edit() lanzaba error y el modal no abria.
+    _footerModo(modo, id) {
+        const footer = document.querySelector('#recCreateModal .modal-footer');
+        if (!footer) return;
+        if (modo === 'ver') {
+            footer.innerHTML = '<button class="btn btn-outline" onclick="App.modules.prod_recetas.hideCreateModal()">Cerrar</button>';
+        } else {
+            footer.innerHTML = '<button class="btn btn-outline" onclick="App.modules.prod_recetas.hideCreateModal()">Cancelar</button>'
+                + '<button class="btn btn-primary" id="recSaveBtn">Guardar</button>';
+            const btn = document.getElementById('recSaveBtn');
+            if (btn) btn.onclick = () => this.save(id || null);
+        }
+    },
+
+    // Activa/desactiva los campos del formulario (modo "Ver receta")
+    _setFormDisabled(off) {
+        const modal = document.getElementById('recCreateModal');
+        if (!modal) return;
+        modal.querySelectorAll('.modal-body input, .modal-body select, .modal-body textarea, .modal-body button').forEach(el => { el.disabled = !!off; });
+        const file = document.getElementById('recPlanoFile');
+        if (file) file.disabled = !!off;
+        const drop = document.getElementById('recPlanoDrop');
+        if (drop) { drop.style.pointerEvents = off ? 'none' : ''; drop.style.opacity = off ? '0.6' : ''; }
+    },
+
     // ── Menú de acciones (popover fijo: se sale del recorte de la tabla) ──
     toggleAcciones(e) {
         e.stopPropagation();
@@ -694,14 +733,8 @@ App.registerModule('prod_recetas', {
         // Modo lectura: mismo formulario pero deshabilitado y sin botón guardar
         await this.edit(id);
         document.getElementById('recModalTitle').textContent = 'Ver receta';
-        const body = document.querySelector('#recCreateModal .modal-body');
-        if (body) {
-            body.querySelectorAll('input, select, textarea').forEach(i => { i.disabled = true; });
-        }
-        const footer = document.querySelector('#recCreateModal .modal-footer');
-        if (footer) {
-            footer.innerHTML = '<button class="btn btn-outline" onclick="App.modules.prod_recetas.hideCreateModal()">Cerrar</button>';
-        }
+        this._setFormDisabled(true);
+        this._footerModo('ver');
     },
 
     async edit(id) {
@@ -723,7 +756,9 @@ App.registerModule('prod_recetas', {
         list.innerHTML = '';
         if (usarCustom) this._procesosTemporales.forEach(eid => this.addProcesoRow(eid));
         this._resetPlano(!!(this._planos && this._planos[String(r.codigo_sap_padre).toLowerCase()]));
-        document.getElementById('recSaveBtn').onclick = () => this.save(id);
+        this._setFormDisabled(false);
+        document.getElementById('recCodigoPadre').disabled = true;
+        this._footerModo('edit', id);
         document.getElementById('recCreateModal').classList.add('show');
     },
 
