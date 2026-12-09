@@ -1976,6 +1976,14 @@ async function runMigrations() {
             // la consulta de Produccion necesita estos indices para responder
             await query('CREATE INDEX IF NOT EXISTS idx_ord_dup ON produccion_ordenes (codigo_producto, cliente, item_numero)');
             await query('CREATE INDEX IF NOT EXISTS idx_ord_pedido ON produccion_ordenes (pedido_sap_id)');
+            // Índices en las FKs que cuelgan de produccion_ordenes: el
+            // 'DELETE ... WHERE es_historico' de la importación de Access hace
+            // CASCADE sobre estas tablas y SIN índice escanea cada tabla hija
+            // completa por cada orden borrada (minutos de trabajo: el gateway
+            // cortaba la petición con HTTP 502).
+            await query('CREATE INDEX IF NOT EXISTS idx_mermas_orden ON mermas (orden_produccion_id)');
+            await query('CREATE INDEX IF NOT EXISTS idx_pasos_orden ON produccion_pasos (orden_produccion_id)');
+            await query('CREATE INDEX IF NOT EXISTS idx_cola_orden ON cola_produccion_pasos (orden_produccion_id)');
             await query('CREATE INDEX IF NOT EXISTS idx_ord_fecha_ing ON produccion_ordenes (fecha_ingreso_sap)');
             await query('CREATE INDEX IF NOT EXISTS idx_ord_created ON produccion_ordenes (created_at)');
             await query('CREATE INDEX IF NOT EXISTS idx_cola_orden ON cola_produccion_pasos (orden_produccion_id)');
