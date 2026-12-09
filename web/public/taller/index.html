@@ -948,7 +948,7 @@
                                 ${bomChip(item)}
                                 ${(item.cantidad_paso && item.cantidad && item.cantidad_paso < item.cantidad) ? `<span style="font-size:10.5px;font-weight:700;color:#b45309;background:#fef3c7;padding:2px 9px;border-radius:10px;white-space:nowrap">quedan ${item.cantidad_paso} de ${item.cantidad}</span>` : ''}
                             </div>
-                            ${item.descripcion_padre ? `<div style="font-size:10px;color:#94a3b8;margin:0 0 8px">${escHtml(item.codigo_producto || '')} · ${escHtml(item.descripcion_padre)}</div>` : '<div style="height:8px"></div>'}
+                            ${item.descripcion_padre ? `<div style="font-size:10px;color:#94a3b8;margin:0 0 8px">${escHtml(item.codigo_padre || item.codigo_producto || '')} · ${escHtml(item.descripcion_padre)}</div>` : '<div style="height:8px"></div>'}
                             <div class="item-details">
                                 <div class="detail">
                                     <span class="detail-label">Cantidad:</span>

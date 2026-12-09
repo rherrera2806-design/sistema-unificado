@@ -405,7 +405,7 @@ function pintarCola() {
                         <span class="status status-${String(item.estado || '').toLowerCase().replace('_', '-')}">${esc(item.estado || '')}</span>
                     </div>
                 </div>
-                <div class="q-prod">${esc(item.codigo_producto || '-')}${item.descripcion_padre ? ' <span style="font-size:12px;font-weight:600;color:var(--muted)">· ' + esc(item.descripcion_padre) + '</span>' : ''}</div>
+                <div class="q-prod">${esc(item.codigo_padre || item.codigo_producto || '-')}${item.descripcion_padre ? ' <span style="font-size:12px;font-weight:600;color:var(--muted)">· ' + esc(item.descripcion_padre) + '</span>' : ''}</div>
                 <div class="q-sub">${esc(item.descripcion || '')}${item.espesor_mm ? ' · ' + esc(item.espesor_mm) + 'mm' : ''}</div>
                 <div class="q-details">
                     <div class="q-detail"><div class="l">Cantidad</div><div class="v">${cantPaso}${item.cantidad_paso && item.cantidad && item.cantidad_paso < item.cantidad ? ' <span style="color:#94a3b8;font-size:9px">de ' + item.cantidad + '</span>' : ''}</div></div>
