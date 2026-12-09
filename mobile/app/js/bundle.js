@@ -132,7 +132,7 @@
                         <span class="status status-${String(r.estado||"").toLowerCase().replace("_","-")}">${M(r.estado||"")}</span>
                     </div>
                 </div>
-                <div class="q-prod">${M(r.codigo_producto||"-")}${r.descripcion_padre?' <span style="font-size:12px;font-weight:600;color:var(--muted)">\xB7 '+M(r.descripcion_padre)+"</span>":""}</div>
+                <div class="q-prod">${M(r.codigo_padre||r.codigo_producto||"-")}${r.descripcion_padre?' <span style="font-size:12px;font-weight:600;color:var(--muted)">\xB7 '+M(r.descripcion_padre)+"</span>":""}</div>
                 <div class="q-sub">${M(r.descripcion||"")}${r.espesor_mm?" \xB7 "+M(r.espesor_mm)+"mm":""}</div>
                 <div class="q-details">
                     <div class="q-detail"><div class="l">Cantidad</div><div class="v">${B}${r.cantidad_paso&&r.cantidad&&r.cantidad_paso<r.cantidad?' <span style="color:#94a3b8;font-size:9px">de '+r.cantidad+"</span>":""}</div></div>

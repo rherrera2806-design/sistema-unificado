@@ -1,7 +1,7 @@
 {
-    "notas":  "Icono nuevo de la app (Produccion OK: panel de vidrio con check) en Android y web. Login con la version visible y manejo de teclado corregido.",
+    "notas":  "Taller: las tarjetas muestran el codigo SAP padre del producto (antes mostraba el de la materia prima).",
     "apk":  "/planta/VitroFlow-Planta.apk",
-    "versionCode":  21,
-    "versionName":  "1.20",
-    "fecha":  "2026-10-26"
+    "versionCode":  22,
+    "versionName":  "1.21",
+    "fecha":  "2026-12-09"
 }
