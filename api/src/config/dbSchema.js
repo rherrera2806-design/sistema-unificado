@@ -528,10 +528,18 @@ async function faseTablas({ q }) {
     await q(`CREATE TABLE IF NOT EXISTS matriz_responsables_motivos (
         id SERIAL PRIMARY KEY,
         responsable VARCHAR(100) NOT NULL,
+        area VARCHAR(100) DEFAULT '',
         motivo VARCHAR(200) NOT NULL,
         activo BOOLEAN DEFAULT TRUE,
         created_at TIMESTAMP DEFAULT NOW()
     )`);
+    // 3 niveles (2026-12): Responsable -> Area involucrada -> Tipo de problema.
+    // El indice unico pasa a incluir el area (mismo motivo puede vivir en dos
+    // areas de Produccion) y se retira el indice viejo de 2 niveles.
+    await q('ALTER TABLE matriz_responsables_motivos ADD COLUMN IF NOT EXISTS area VARCHAR(100) DEFAULT \'\'');
+    await q(`CREATE UNIQUE INDEX IF NOT EXISTS idx_resp_area_motivo
+        ON matriz_responsables_motivos(responsable, area, motivo) WHERE activo = TRUE`);
+    await q('DROP INDEX IF EXISTS idx_resp_motivo_unique');
     // numero_reclamo: SERIAL propio (secuencia independiente del id; se busca
     // y ordena por él: ORDER BY numero_reclamo DESC en routes/reclamos.js) +
     // UNIQUE en la definición, para que la base fresca nazca con la unicidad.
@@ -1417,15 +1425,19 @@ async function faseDatos({ q, safe }) {
     // INSERT tras un soft-delete "reviviría" la pareja desactivada.)
     const matrizRespCount = await q('SELECT COUNT(*) as c FROM matriz_responsables_motivos');
     if (Number(matrizRespCount.rows[0].c) === 0) {
-        await q(`INSERT INTO matriz_responsables_motivos (responsable, motivo) VALUES
-            ('CORTE', 'MAL CORTADO'), ('CORTE', 'DIMENSION INCORRECTA'), ('CORTE', 'ESQUINA ROTA'),
-            ('PULIDO', 'MAL PULIDO'), ('PULIDO', 'ESCALLA'), ('PULIDO', 'RAYA'), ('PULIDO', 'BORDE IRREGULAR'),
-            ('TEMPLE', 'ROTO EN TEMPLE'), ('TEMPLE', 'DEFORME'), ('TEMPLE', 'TENSION INCORRECTA'),
-            ('LAMINADO', 'BURBUJA'), ('LAMINADO', 'DELAMINACION'), ('LAMINADO', 'MAL ALINEADO'),
-            ('TRANSPORTE', 'GOLPE EN TRANSPORTE'), ('TRANSPORTE', 'RAYA EN TRANSPORTE'), ('TRANSPORTE', 'ROTO EN TRANSPORTE'),
-            ('INSTALACION', 'MAL INSTALADO'), ('INSTALACION', 'DAÑO EN OBRA'),
-            ('CLIENTE', 'ERROR DE MEDIDA CLIENTE'), ('CLIENTE', 'NO CONFORME CLIENTE'),
-            ('PRODUCCION', 'DEFECTO DE FABRICACION'), ('PRODUCCION', 'MATERIAL DEFECTUOSO')
+        await q(`INSERT INTO matriz_responsables_motivos (responsable, area, motivo) VALUES
+            ('Bodega', '', 'Error de entrega'), ('Bodega', '', 'Quiebre'), ('Bodega', '', 'Raya'),
+            ('Instalación', '', 'Daño en obra'), ('Instalación', '', 'Error de medidas'), ('Instalación', '', 'Mal instalado'),
+            ('Cliente', '', 'Error de medida cliente'), ('Cliente', '', 'No conforme cliente'),
+            ('Planificación', '', 'Mal dibujado'),
+            ('Producción', 'Corte', 'Dimension incorrecta'), ('Producción', 'Corte', 'Esquina rota'), ('Producción', 'Corte', 'Mal cortado'),
+            ('Producción', 'Laminado', 'Burbuja'), ('Producción', 'Laminado', 'Delaminacion'), ('Producción', 'Laminado', 'Mal alineado'),
+            ('Producción', 'Mecanizado', 'Error de destaje'), ('Producción', 'Mecanizado', 'Error de perforacion'),
+            ('Producción', 'Pintado', 'Error de color'), ('Producción', 'Pintado', 'Pintado al reves'),
+            ('Producción', 'Pulido', 'Borde irregular'), ('Producción', 'Pulido', 'Dimensional'), ('Producción', 'Pulido', 'Escalla'), ('Producción', 'Pulido', 'Mal pulido'), ('Producción', 'Pulido', 'Raya'),
+            ('Producción', 'Templado', 'Deforme'), ('Producción', 'Templado', 'Mal etiquetado'), ('Producción', 'Templado', 'Roto en temple'), ('Producción', 'Templado', 'Tension incorrecta'),
+            ('Transporte', '', 'Golpe en transporte'), ('Transporte', '', 'Raya en transporte'), ('Transporte', '', 'Roto en transporte'),
+            ('Ventas', '', 'Error de confeccion de plano'), ('Ventas', '', 'Error de digitacion')
         `);
         console.log('[RECLAMOS] Matriz de responsables y motivos inicial creada');
     }

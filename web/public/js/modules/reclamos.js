@@ -602,7 +602,10 @@ const Reclamos = {
             } catch(e) {}
         }
 
-        const respOptions = (Array.isArray(this._responsables) ? this._responsables : []).map(resp => '<option value="' + escAttr(resp) + '"' + (r.responsable_falla === resp ? ' selected' : '') + '>' + escText(resp) + '</option>').join('');
+        const respLista = Array.isArray(this._responsables) ? this._responsables : [];
+        const respOptions = respLista.map(resp => '<option value="' + escAttr(resp) + '"' + (r.responsable_falla === resp ? ' selected' : '') + '>' + escText(resp) + '</option>').join('')
+            + (r.responsable_falla && !respLista.includes(r.responsable_falla)
+                ? '<option value="' + escAttr(r.responsable_falla) + '" selected>' + escText(r.responsable_falla) + ' (legado)</option>' : '');
         const resolucionOptions = ['', 'Aceptada Fabricacion nueva', 'Aceptada Reproceso', 'Rechazada'].map(v =>
             '<option value="' + escAttr(v) + '"' + (r.resolucion === v ? ' selected' : '') + '>' + escText(v || 'Seleccionar...') + '</option>'
         ).join('');
@@ -715,7 +718,13 @@ const Reclamos = {
                                     </select>
                                 </div>
                                 <div class="rc-form-fld">
-                                    <label>Motivo</label>
+                                    <label>Área involucrada <span style="color:#94a3b8;font-weight:400">(opcional)</span></label>
+                                    <select id="rcAreaFalla" onchange="App.modules.reclamos.onAreaChange()" ${!canEdit ? 'disabled' : ''}>
+                                        <option value="">Seleccionar...</option>
+                                    </select>
+                                </div>
+                                <div class="rc-form-fld">
+                                    <label>Tipo de problema / causa</label>
                                     <select id="rcMotivo" ${!canEdit ? 'disabled' : ''}>
                                         <option value="">Seleccionar responsable primero...</option>
                                     </select>
@@ -754,11 +763,23 @@ const Reclamos = {
         // (El clic fuera del buscador de códigos se registra UNA sola vez en
         // _bindGlobalListeners: antes se agregaba un listener por showForm.)
 
-        // Cargar motivos si hay responsable seleccionado
+        // Cargar áreas/motivos si hay responsable seleccionado (3 niveles)
         if (r.responsable_falla) {
             await this.onResponsableChange();
+            const areaSel = document.getElementById('rcAreaFalla');
+            if (areaSel && r.area_involucrada) {
+                if (![...areaSel.options].some(o => o.value === r.area_involucrada)) {
+                    areaSel.innerHTML += '<option value="' + escAttr(r.area_involucrada) + '">' + escText(r.area_involucrada) + '</option>';
+                }
+                areaSel.value = r.area_involucrada;
+                this.onAreaChange();
+            }
             if (r.motivo) {
-                document.getElementById('rcMotivo').value = r.motivo;
+                const mSel = document.getElementById('rcMotivo');
+                if (mSel && ![...mSel.options].some(o => o.value === r.motivo)) {
+                    mSel.innerHTML += '<option value="' + escAttr(r.motivo) + '">' + escText(r.motivo) + '</option>';
+                }
+                if (mSel) mSel.value = r.motivo;
             }
         }
 
@@ -1049,25 +1070,46 @@ const Reclamos = {
 
     async onResponsableChange() {
         const resp = document.getElementById('rcResponsableFalla')?.value;
+        const areaSel = document.getElementById('rcAreaFalla');
         const motivoSel = document.getElementById('rcMotivo');
         if (!motivoSel) return;
 
         if (!resp) {
+            if (areaSel) areaSel.innerHTML = '<option value="">Seleccionar...</option>';
             motivoSel.innerHTML = '<option value="">Seleccionar responsable primero...</option>';
             return;
         }
 
-        // Cache de motivos
+        // Cache de motivos del responsable (trae también el área: 3 niveles)
         if (!this._motivosCache[resp]) {
             try {
                 const data = await authFetch('/api/reclamos/motivos/' + encodeURIComponent(resp)).then(r => r.json());
                 this._motivosCache[resp] = Array.isArray(data) ? data : [];
-            } catch(e) { this._motivosCache[resp] = []; }
+            } catch (e) { this._motivosCache[resp] = []; }
         }
 
-        const motivos = this._motivosCache[resp] || [];
-        motivoSel.innerHTML = '<option value="">Seleccionar motivo...</option>' +
-            motivos.map(m => '<option value="' + escAttr(m.motivo) + '">' + escText(m.motivo) + '</option>').join('');
+        const filas = this._motivosCache[resp] || [];
+        if (areaSel) {
+            const areas = [...new Set(filas.map(f => f.area || '').filter(Boolean))].sort();
+            const prev = areaSel.value;
+            areaSel.innerHTML = '<option value="">(sin área)</option>'
+                + areas.map(a => '<option value="' + escAttr(a) + '">' + escText(a) + '</option>').join('');
+            if ([...areaSel.options].some(o => o.value === prev)) areaSel.value = prev;
+        }
+        this.onAreaChange();
+    },
+
+    onAreaChange() {
+        const resp = document.getElementById('rcResponsableFalla')?.value;
+        const area = document.getElementById('rcAreaFalla')?.value || '';
+        const motivoSel = document.getElementById('rcMotivo');
+        if (!motivoSel) return;
+        const filas = (this._motivosCache && this._motivosCache[resp]) || [];
+        // Con área elegida: sus causas. Sin área: todas (con el área al lado)
+        const motivos = area ? filas.filter(f => (f.area || '') === area) : filas;
+        motivoSel.innerHTML = '<option value="">Seleccionar causa...</option>'
+            + motivos.map(m => '<option value="' + escAttr(m.motivo) + '">'
+                + escText(m.motivo) + (!area && m.area ? ' · ' + escText(m.area) : '') + '</option>').join('');
     },
 
     handleFotos(input) {
@@ -1498,6 +1540,7 @@ const Reclamos = {
             detalle_reclamo: document.getElementById('rcDetalle').value,
             fotos: fotos,
             responsable_falla: document.getElementById('rcResponsableFalla').value,
+            area_involucrada: document.getElementById('rcAreaFalla') ? document.getElementById('rcAreaFalla').value : '',
             motivo: document.getElementById('rcMotivo').value,
             observacion_analisis: document.getElementById('rcObservacion').value,
             costo_total: (() => { const v = (document.getElementById('rcCostoTotal').value || '').replace(/\./g,'').replace(',','.').replace(/[^0-9.]/g,''); return parseFloat(v) || 0; })()
@@ -1581,58 +1624,97 @@ const Reclamos = {
         }
     },
 
+    // Orden OFICIAL de responsables (3 niveles: Responsable -> Área involucrada
+    // -> Tipo de problema/causa). Los valores antiguos que sigan en la matriz
+    // se muestran al final, sin perder nada.
+    _RESP_FIJOS: ['Bodega', 'Instalación', 'Cliente', 'Planificación', 'Producción', 'Proveedor', 'Transporte', 'Ventas'],
+
     async showMatriz() {
         let matriz = [];
         try {
             const resp = await authFetch('/api/reclamos/matriz');
             if (!resp.ok) {
-                console.error('showMatriz API error:', resp.status, await resp.text());
                 App.toast('Error al cargar configuración: ' + resp.status, 'error');
                 return;
             }
             const data = await resp.json();
             matriz = Array.isArray(data) ? data : [];
-        } catch(e) {
-            console.error('showMatriz fetch error:', e);
+        } catch (e) {
             App.toast('Error de conexión al cargar configuración', 'error');
             return;
         }
 
-        console.log('showMatriz data:', matriz);
-
-        const agrupado = {};
+        const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const orden = {};
+        this._RESP_FIJOS.forEach((r, i) => { orden[norm(r)] = i; });
+        // Árbol: responsable -> área -> causas
+        const arbol = {};
         matriz.forEach(m => {
-            if (!agrupado[m.responsable]) agrupado[m.responsable] = [];
-            agrupado[m.responsable].push(m);
+            const rk = norm(m.responsable) || '(sin responsable)';
+            if (!arbol[rk]) arbol[rk] = { nombre: m.responsable || '(sin responsable)', areas: {} };
+            const ak = norm(m.area) || '';
+            if (!arbol[rk].areas[ak]) arbol[rk].areas[ak] = { nombre: m.area || '', motivos: [] };
+            arbol[rk].areas[ak].motivos.push(m);
+        });
+        const claves = Object.keys(arbol).sort((a, b) => {
+            const ia = (a in orden) ? orden[a] : 900;
+            const ib = (b in orden) ? orden[b] : 900;
+            return (ia - ib) || arbol[a].nombre.localeCompare(arbol[b].nombre);
         });
 
         let bodyHtml = '<div style="max-height:400px;overflow-y:auto">';
-        Object.keys(agrupado).sort().forEach(resp => {
+        claves.forEach(rk => {
+            const r = arbol[rk];
+            const areas = Object.keys(r.areas).sort((a, b) => (a === '' ? -1 : b === '' ? 1 : r.areas[a].nombre.localeCompare(r.areas[b].nombre)));
+            const total = areas.reduce((n, ak) => n + r.areas[ak].motivos.length, 0);
             bodyHtml += '<div style="margin-bottom:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden">';
             bodyHtml += '<div style="padding:8px 12px;background:#f8fafc;font-weight:700;font-size:13px;color:#1e293b;display:flex;align-items:center;gap:6px">';
-            bodyHtml += '<span style="width:8px;height:8px;border-radius:50%;background:#7c3aed"></span>' + escText(resp);
+            bodyHtml += '<span style="width:8px;height:8px;border-radius:50%;background:#7c3aed"></span>' + escText(r.nombre);
+            bodyHtml += '<span style="margin-left:auto;font-size:10px;font-weight:600;color:#94a3b8">' + total + ' causa' + (total === 1 ? '' : 's') + '</span>';
             bodyHtml += '</div>';
-            agrupado[resp].forEach(m => {
-                bodyHtml += '<div style="padding:6px 12px 6px 26px;font-size:13px;color:#475569;display:flex;align-items:center;justify-content:space-between;border-top:1px solid #f1f5f9">';
-                bodyHtml += '<span>' + escText(m.motivo) + '</span>';
-                bodyHtml += '<button onclick="App.modules.reclamos.eliminarMotivo(' + (Number(m.id) || 0) + ')" style="background:none;border:none;cursor:pointer;color:#ef4444;padding:2px" title="Eliminar"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>';
-                bodyHtml += '</div>';
+            areas.forEach(ak => {
+                const a = r.areas[ak];
+                if (a.nombre) {
+                    bodyHtml += '<div style="padding:5px 12px 5px 26px;font-size:10.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#7c3aed;background:#faf9ff;border-top:1px solid #f1f5f9">▸ ' + escText(a.nombre) + '</div>';
+                }
+                a.motivos.forEach(m => {
+                    bodyHtml += '<div style="padding:6px 12px 6px ' + (a.nombre ? '38px' : '26px') + ';font-size:13px;color:#475569;display:flex;align-items:center;justify-content:space-between;border-top:1px solid #f1f5f9">';
+                    bodyHtml += '<span>' + escText(m.motivo) + '</span>';
+                    bodyHtml += '<button onclick="App.modules.reclamos.eliminarMotivo(' + (Number(m.id) || 0) + ')" style="background:none;border:none;cursor:pointer;color:#ef4444;padding:2px" title="Eliminar"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>';
+                    bodyHtml += '</div>';
+                });
             });
             bodyHtml += '</div>';
         });
         bodyHtml += '</div>';
 
-        if (Object.keys(agrupado).length === 0) {
+        if (claves.length === 0) {
             bodyHtml += '<div style="padding:24px;text-align:center;color:#94a3b8;font-size:11px">No hay responsables configurados. Agrega uno abajo.</div>';
         }
 
-        // Formulario para agregar nuevo
+        // Listas para los datalist del formulario (áreas y causas existentes)
+        const areasSet = [...new Set(matriz.map(m => m.area).filter(Boolean))].sort();
+        const motivosSet = [...new Set(matriz.map(m => m.motivo).filter(Boolean))].sort();
+        const respExtra = [...new Set(matriz.map(m => m.responsable).filter(Boolean))]
+            .filter(r => !this._RESP_FIJOS.some(f => norm(f) === norm(r)));
+
+        // Formulario: Responsable (select fijo) -> Área (opcional) -> Causa
         bodyHtml += '<div style="margin-top:16px;padding-top:12px;border-top:1px solid #e2e8f0">';
-        bodyHtml += '<h4 style="margin:0 0 8px;font-size:13px;font-weight:700;color:#1e293b">Agregar Nuevo</h4>';
-        bodyHtml += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
-        bodyHtml += '<input type="text" id="matrizResp" placeholder="Responsable (ej: CORTE)" style="flex:1;min-width:120px;padding:8px 10px;font-size:13px;border:1px solid #e2e8f0;border-radius:6px">';
-        bodyHtml += '<input type="text" id="matrizMotivo" placeholder="Motivo (ej: MAL CORTADO)" style="flex:1;min-width:120px;padding:8px 10px;font-size:13px;border:1px solid #e2e8f0;border-radius:6px">';
-        bodyHtml += '<button onclick="App.modules.reclamos.agregarMotivo()" class="btn btn-primary btn-sm" style="font-size:11px">Agregar</button>';
+        bodyHtml += '<h4 style="margin:0 0 2px;font-size:13px;font-weight:700;color:#1e293b">Agregar nueva causa</h4>';
+        bodyHtml += '<div style="font-size:10.5px;color:#94a3b8;margin-bottom:8px">Ejemplo: <b>Producción</b> → <b>Mecanizado</b> → <b>Error de destaje</b> (el área es opcional)</div>';
+        bodyHtml += '<datalist id="matrizAreasList">' + areasSet.map(a => '<option value="' + escAttr(a) + '">').join('') + '</datalist>';
+        bodyHtml += '<datalist id="matrizMotivosList">' + motivosSet.map(a => '<option value="' + escAttr(a) + '">').join('') + '</datalist>';
+        bodyHtml += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:8px;align-items:end">';
+        bodyHtml += '<div><label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#64748b;margin-bottom:3px">Responsable</label>'
+            + '<select id="matrizResp" style="width:100%;padding:8px 10px;font-size:13px;border:1px solid #e2e8f0;border-radius:6px;background:#fff">'
+            + this._RESP_FIJOS.map(r => '<option value="' + escAttr(r) + '">' + escText(r) + '</option>').join('')
+            + respExtra.map(r => '<option value="' + escAttr(r) + '">' + escText(r) + ' (legado)</option>').join('')
+            + '</select></div>';
+        bodyHtml += '<div><label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#64748b;margin-bottom:3px">Área involucrada</label>'
+            + '<input type="text" id="matrizArea" list="matrizAreasList" placeholder="Ej: Mecanizado (opcional)" style="width:100%;padding:8px 10px;font-size:13px;border:1px solid #e2e8f0;border-radius:6px"></div>';
+        bodyHtml += '<div><label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#64748b;margin-bottom:3px">Tipo de problema / causa</label>'
+            + '<input type="text" id="matrizMotivo" list="matrizMotivosList" placeholder="Ej: Error de destaje" style="width:100%;padding:8px 10px;font-size:13px;border:1px solid #e2e8f0;border-radius:6px"></div>';
+        bodyHtml += '<button onclick="App.modules.reclamos.agregarMotivo()" class="btn btn-primary btn-sm" style="font-size:11px;height:36px">＋ Agregar</button>';
         bodyHtml += '</div></div>';
 
         App.showModal(bodyHtml, { title: 'Configuración - Responsables y Motivos' });
@@ -1641,20 +1723,21 @@ const Reclamos = {
     async agregarMotivo() {
         if (this._ocupado) return;
         const resp = document.getElementById('matrizResp').value.trim();
+        const area = document.getElementById('matrizArea').value.trim();
         const motivo = document.getElementById('matrizMotivo').value.trim();
-        if (!resp || !motivo) { App.toast('Completa ambos campos', 'error'); return; }
+        if (!resp || !motivo) { App.toast('Completa responsable y causa', 'error'); return; }
 
         this._ocupado = true;
         try {
             await apiJson(await authFetch('/api/reclamos/matriz', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ responsable: resp, motivo: motivo })
+                body: JSON.stringify({ responsable: resp, area: area, motivo: motivo })
             }));
-            App.toast('Motivo agregado');
+            App.toast('Causa agregada');
             this._motivosCache = {};
             this.showMatriz();
-        } catch(e) {
+        } catch (e) {
             App.toast('Error: ' + e.message, 'error');
         } finally {
             this._ocupado = false;

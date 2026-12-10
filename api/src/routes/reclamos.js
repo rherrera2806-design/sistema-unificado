@@ -89,7 +89,7 @@ const ETAPAS_LEGACY = [
 const COLS_RECLAMO =
     'id, numero_reclamo, fecha_ingreso, responsable_ingreso, correo_electronico, ' +
     'cliente, numero_orden, items, descripcion, detalle_reclamo, estado, ' +
-    'responsable_falla, motivo, observacion_analisis, resolucion, ' +
+    'responsable_falla, area_involucrada, motivo, observacion_analisis, resolucion, ' +
     'fecha_revision, responsable_revision, fecha_proceso, responsable_proceso, ' +
     'fecha_fin, responsable_fin, costo_total, created_at, updated_at';
 const COLS_RECLAMO_DETALLE = COLS_RECLAMO + ', fotos';
@@ -219,6 +219,16 @@ async function migrarColumnas() {
     }
     if (!existing.includes('costo_total')) {
         await query(`ALTER TABLE reclamos_devoluciones ADD COLUMN costo_total NUMERIC DEFAULT 0`);
+    }
+    // 3 niveles (2026-12): Responsable -> Area involucrada -> Tipo de problema
+    if (!existing.includes('area_involucrada')) {
+        await query(`ALTER TABLE reclamos_devoluciones ADD COLUMN area_involucrada VARCHAR(100) DEFAULT ''`);
+    }
+    const matCols = await query(
+        `SELECT column_name FROM information_schema.columns WHERE table_name='matriz_responsables_motivos'`
+    );
+    if (matCols.rows.length > 0 && !matCols.rows.some(r => r.column_name === 'area')) {
+        await query(`ALTER TABLE matriz_responsables_motivos ADD COLUMN area VARCHAR(100) DEFAULT ''`);
     }
 }
 
@@ -602,17 +612,24 @@ router.get('/api/reclamos/dashboard/stats', perms.view, async (req, res, next) =
 // ═══════════════════════════════════════════════════════
 
 // Listar todos los responsables únicos
+// (3 niveles): la lista oficial va primero en su ORDEN fijo y los valores
+// antiguos que sigan en la matriz se agregan al final para no perder datos.
+const RESPONSABLES_FIJOS = ['Bodega', 'Instalación', 'Cliente', 'Planificación', 'Producción', 'Proveedor', 'Transporte', 'Ventas'];
 router.get('/api/reclamos/responsables/lista', perms.view, async (req, res, next) => {
     try {
         await ensureColumns();
         const result = await query(
             "SELECT DISTINCT responsable FROM matriz_responsables_motivos WHERE activo = TRUE ORDER BY responsable"
         );
-        res.json(result.rows.map(r => r.responsable));
+        const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const fijos = new Set(RESPONSABLES_FIJOS.map(norm));
+        const extras = result.rows.map(r => r.responsable)
+            .filter(r => !fijos.has(norm(r)));
+        res.json([...RESPONSABLES_FIJOS, ...extras]);
     } catch (e) { next(e); }
 });
 
-// Listar motivos por responsable
+// Listar motivos por responsable (con su AREA: 3 niveles)
 router.get('/api/reclamos/motivos/:responsable', perms.view, async (req, res, next) => {
     try {
         await ensureColumns();
@@ -620,8 +637,12 @@ router.get('/api/reclamos/motivos/:responsable', perms.view, async (req, res, ne
         if (responsable.length > LIM.resp_matriz) {
             return res.status(400).json({ error: `El responsable no puede superar ${LIM.resp_matriz} caracteres` });
         }
+        // Match tolerante a mayusculas/acentos: los datos guardados vienen de
+        // varias epocas ('VENTAS', 'Ventas', 'Instalacion', 'Instalación')
         const result = await query(
-            "SELECT id, motivo FROM matriz_responsables_motivos WHERE responsable = $1 AND activo = TRUE ORDER BY motivo",
+            `SELECT id, motivo, COALESCE(area, '') AS area FROM matriz_responsables_motivos
+             WHERE activo = TRUE AND LOWER(TRIM(responsable)) = LOWER(TRIM($1))
+             ORDER BY area, motivo`,
             [responsable]
         );
         res.json(result.rows);
@@ -639,25 +660,26 @@ router.get('/api/reclamos/matriz', perms.view, async (req, res, next) => {
     } catch (e) { next(e); }
 });
 
-// Agregar responsable/motivo
+// Agregar responsable/area/motivo (3 niveles)
 router.post('/api/reclamos/matriz', perms.create, async (req, res, next) => {
     try {
         await ensureColumns();
         const responsable = textoDeBody((req.body || {}).responsable, 'responsable', LIM.resp_matriz, 'titulo');
+        const area = textoDeBody((req.body || {}).area, 'area', LIM.resp_matriz, 'titulo');
         const motivo = textoDeBody((req.body || {}).motivo, 'motivo', LIM.motivo_matriz, 'frase');
-        for (const c of [responsable, motivo]) {
+        for (const c of [responsable, area, motivo]) {
             if (!c.ok) return res.status(400).json({ error: c.error });
         }
         if (!responsable.valor || !motivo.valor) {
             return res.status(400).json({ error: 'Responsable y motivo requeridos' });
         }
         const result = await query(
-            'INSERT INTO matriz_responsables_motivos (responsable, motivo) VALUES ($1, $2) RETURNING *',
-            [responsable.valor.toUpperCase(), motivo.valor.toUpperCase()]
+            'INSERT INTO matriz_responsables_motivos (responsable, area, motivo) VALUES ($1, $2, $3) RETURNING *',
+            [responsable.valor, area.valor || '', motivo.valor]
         );
         res.json(result.rows[0]);
     } catch (e) {
-        // 23505 = duplicado en el índice único (responsable, motivo)
+        // 23505 = duplicado en el índice único (responsable, area, motivo)
         if (e && e.code === '23505') return res.status(400).json({ error: 'Ya existe esta combinación' });
         next(e);
     }
@@ -931,9 +953,10 @@ router.post('/api/reclamos', perms.create, async (req, res, next) => {
         const descripcion = textoDeBody(d.descripcion, 'descripcion', LIM.descripcion);
         const detalle = textoDeBody(d.detalle_reclamo, 'detalle_reclamo', LIM.detalle_reclamo);
         const respFalla = textoDeBody(d.responsable_falla, 'responsable_falla', LIM.responsable_falla, 'titulo');
+        const areaInvolucrada = textoDeBody(d.area_involucrada, 'area_involucrada', LIM.responsable_falla, 'titulo');
         const motivo = textoDeBody(d.motivo, 'motivo', LIM.motivo, 'frase');
         const obsAnalisis = textoDeBody(d.observacion_analisis, 'observacion_analisis', LIM.observacion_analisis);
-        for (const c of [cliente, numeroOrden, descripcion, detalle, respFalla, motivo, obsAnalisis]) {
+        for (const c of [cliente, numeroOrden, descripcion, detalle, respFalla, areaInvolucrada, motivo, obsAnalisis]) {
             if (!c.ok) return res.status(400).json({ error: c.error });
         }
         const items = validarItems(d.items);
@@ -950,17 +973,17 @@ router.post('/api/reclamos', perms.create, async (req, res, next) => {
                 `INSERT INTO reclamos_devoluciones (
                     responsable_ingreso, correo_electronico, cliente, numero_orden, items,
                     descripcion, detalle_reclamo, fotos, estado, costo_total,
-                    responsable_falla, motivo, observacion_analisis
+                    responsable_falla, area_involucrada, motivo, observacion_analisis
                 ) VALUES (
                     $1, $2, $3, $4, $5,
                     $6, $7, $8, 'PENDIENTE', $9,
-                    $10, $11, $12
+                    $10, $11, $12, $13
                 ) RETURNING ${COLS_RECLAMO}`,
                 [
                     nombre, email, cliente.valor || '', numeroOrden.valor || '',
                     JSON.stringify(itemsFinal), descripcion.valor || '', detalle.valor || '',
                     JSON.stringify(fotos.fotos || []), costoTotal,
-                    respFalla.valor || '', motivo.valor || '', obsAnalisis.valor || ''
+                    respFalla.valor || '', areaInvolucrada.valor || '', motivo.valor || '', obsAnalisis.valor || ''
                 ]
             );
             const reclamo = ins.rows[0];
@@ -1009,7 +1032,8 @@ router.put('/api/reclamos/:id', perms.update, async (req, res, next) => {
         const motivo = textoDeBody(d.motivo, 'motivo', LIM.motivo, 'frase');
         const obsAnalisis = textoDeBody(d.observacion_analisis, 'observacion_analisis', LIM.observacion_analisis);
         const respFalla = textoDeBody(d.responsable_falla, 'responsable_falla', LIM.responsable_falla, 'titulo');
-        for (const c of [cliente, numeroOrden, descripcion, detalle, motivo, obsAnalisis, respFalla]) {
+        const areaInvolucrada = textoDeBody(d.area_involucrada, 'area_involucrada', LIM.responsable_falla, 'titulo');
+        for (const c of [cliente, numeroOrden, descripcion, detalle, motivo, obsAnalisis, respFalla, areaInvolucrada]) {
             if (!c.ok) return res.status(400).json({ error: c.error });
         }
         const items = validarItems(d.items);
@@ -1026,7 +1050,8 @@ router.put('/api/reclamos/:id', perms.update, async (req, res, next) => {
             fotos: fotos.fotos,
             motivo: motivo.valor,
             observacion_analisis: obsAnalisis.valor,
-            responsable_falla: respFalla.valor
+            responsable_falla: respFalla.valor,
+            area_involucrada: areaInvolucrada.valor
         };
         const hayDatos = Object.values(cambios).some(v => v !== undefined);
         if (!hayDatos) return res.status(400).json({ error: 'No hay datos para actualizar' });
