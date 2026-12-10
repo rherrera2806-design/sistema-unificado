@@ -115,19 +115,110 @@ const SQL_RESTAURAR_MERMAS = `
     JOIN (SELECT enlace_access, MIN(id) AS id FROM produccion_ordenes
           WHERE es_historico = TRUE GROUP BY 1) o ON o.enlace_access = b.enlace`;
 
+// ===== LLAVES NATURALES (importar SOLO lo nuevo) =====
+// Cada tabla se compara contra lo ya importado usando las columnas que vienen
+// del Access. LA MISMA receta vive en el frontend (prod_config._accLlave) para
+// armar la vista previa: si se cambia aqui, cambiarla alla tambien.
+const txt0 = (v) => String(v == null ? '' : v).trim();
+function llaveDeFila(tabla, f, ctx = {}) {
+    switch (tabla) {
+        case '01_orden_e': return txt0(f.OV);
+        case '01_orden_d': return txt0(f.Enlace) || (txt0(f.IdOV) + "'" + txt0(f.Item));
+        case '01_orden_n': return [txt0(f.Id_Pedidos), fecha(f.Fecha) || '', txt0(f.Responsable), txt0(f.Nota)].join('|');
+        case '02_fab_d': return [txt0(f.ID_ERDF), txt0(f.OV), txt0(f.Item), txt0(f.Enlace), fecha(f['Hr_ingreso']) || ''].join('|');
+        case '03_pt_d': return [txt0(f.Id), txt0(f.Ov), txt0(f.Item), txt0(f.Enlace)].join('|');
+        case '09_repo_d': return [txt0(f.Enlace), (ctx.fechasPartes || {})[txt0(f.Idrepo)] || ''].join('|');
+        case '10_motivo':
+        case '10_detalle': return txt0(f.Id);
+        default: return null; // tablas (E): solo refrescan los datos de apoyo
+    }
+}
+
+// Expresion SQL de la MISMA llave sobre la tabla ya importada
+const LLAVES_SQL = {
+    '01_orden_e': 'SELECT numero_pedido AS k FROM pedidos',
+    '01_orden_d': `SELECT enlace_access AS k FROM produccion_ordenes
+        WHERE es_historico = TRUE AND enlace_access IS NOT NULL`,
+    '01_orden_n': `SELECT (COALESCE(p.id_access::text, '') || '|' || COALESCE(h.campos_despues->>'fecha', '')
+            || '|' || COALESCE(h.usuario, '') || '|' || COALESCE(h.campos_despues->>'nota', '')) AS k
+        FROM pedido_historial h JOIN pedidos p ON p.id = h.pedido_id
+        WHERE h.accion = 'NOTA_HISTORICA_ACCESS'`,
+    '02_fab_d': `SELECT (COALESCE(parte_id::text, '') || '|' || COALESCE(ov, '') || '|' || COALESCE(item::text, '')
+            || '|' || COALESCE(enlace, '') || '|' || COALESCE(to_char(hr_ingreso, 'YYYY-MM-DD HH24:MI:SS'), '')) AS k
+        FROM fabricacion_historica`,
+    '03_pt_d': `SELECT (COALESCE(parte_id::text, '') || '|' || COALESCE(ov, '') || '|' || COALESCE(item::text, '')
+            || '|' || COALESCE(enlace, '')) AS k
+        FROM producto_terminado_hist`,
+    '09_repo_d': `SELECT (COALESCE(o.enlace_access, '') || '|' || COALESCE(to_char(m.created_at, 'YYYY-MM-DD HH24:MI:SS'), '')) AS k
+        FROM mermas m JOIN produccion_ordenes o ON o.id = m.orden_produccion_id
+        WHERE m.creado_por = 'MIGRACION_ACCESS'`,
+    '10_motivo': `SELECT COALESCE(id_access::text, '') AS k FROM reclamos_motivos WHERE id_access IS NOT NULL`,
+    '10_detalle': `SELECT COALESCE(id_access::text, '') AS k FROM reclamos_devoluciones WHERE id_access IS NOT NULL`
+};
+
+// Llaves ya importadas de una tabla (para la vista previa del frontend)
+async function llavesExistentes(tabla) {
+    const sql = LLAVES_SQL[tabla];
+    if (!sql) return [];
+    const r = await query(sql);
+    return r.rows.map(x => String(x.k));
+}
+
+// Deja SOLO las filas que aun no estan importadas (comparacion por llave con
+// conteo: si una llave ya existe N veces, solo pasan las copias de mas).
+async function filtrarNuevas(client, tabla, filas) {
+    const sql = LLAVES_SQL[tabla];
+    if (!sql || !filas.length) return filas;
+    let ctx = {};
+    if (tabla === '09_repo_d') {
+        // La llave lleva la FECHA del parte (repo E); vive en _repo_e_bak
+        const b = await client.query('SELECT id, fecha FROM _repo_e_bak').catch(() => ({ rows: [] }));
+        ctx.fechasPartes = {};
+        for (const r of b.rows) ctx.fechasPartes[txt0(r.id)] = fecha(r.fecha) || '';
+    }
+    const existentes = await client.query(sql);
+    const cuenta = new Map();
+    for (const r of existentes.rows) {
+        const k = String(r.k);
+        cuenta.set(k, (cuenta.get(k) || 0) + 1);
+    }
+    const vistas = new Map();
+    const nuevas = [];
+    for (const f of filas) {
+        const k = String(llaveDeFila(tabla, f, ctx) || '');
+        const n = (vistas.get(k) || 0) + 1;
+        vistas.set(k, n);
+        if (n > (cuenta.get(k) || 0)) nuevas.push(f);
+    }
+    return nuevas;
+}
+
 // Importa una tabla completa. opts.lote / opts.lotes dividen tablas enormes
 // en varias peticiones: la limpieza de lo anterior solo corre en el primer
 // lote y el cierre (restaurar mermas) en el ultimo, asi la re-ejecucion
 // completa sigue siendo segura y sin duplicados.
+// opts.modo = 'novedades' importa SOLO lo que no existe (sin tocar lo ya
+// importado); por defecto 'reemplazo' (espejo completo del archivo).
 async function importarTabla(tabla, filas, opts = {}) {
     const lotes = Number.isInteger(opts.lotes) && opts.lotes > 0 ? opts.lotes : 1;
     const lote = Number.isInteger(opts.lote) ? Math.min(Math.max(opts.lote, 0), lotes - 1) : 0;
     const primero = lote === 0;
     const ultimo = lote === lotes - 1;
+    const novedades = opts.modo === 'novedades';
+    const limpiar = primero && !novedades;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
         let resumen = { tabla, insertadas: 0 };
+        if (novedades) {
+            filas = await filtrarNuevas(client, tabla, filas);
+            resumen.novedades = true;
+            if (!filas.length) {
+                await client.query('COMMIT');
+                resumen.sin_novedades = true;
+                return resumen;
+            }
+        }
 
         if (tabla === '01_orden_e') {
             // Encabezados de pedido: inserta nuevos y completa los existentes
@@ -180,8 +271,9 @@ async function importarTabla(tabla, filas, opts = {}) {
 
         } else if (tabla === '01_orden_d') {
             // Items: se RE-IMPORTAN todas las ordenes historicas (protegiendo
-            // las mermas que las referencian por ON DELETE CASCADE)
-            if (primero) {
+            // las mermas que las referencian por ON DELETE CASCADE). En modo
+            // 'novedades' no se toca nada de lo ya importado.
+            if (limpiar) {
                 // Si una importacion anterior quedo a medias, primero se
                 // restauran sus mermas pendientes (si no, se perderian)
                 const existe = await client.query("SELECT to_regclass('_mermas_hist_bak') AS t");
@@ -226,14 +318,16 @@ async function importarTabla(tabla, filas, opts = {}) {
                     ) r
                     WHERE o.es_historico = TRUE AND (o.kilos IS NULL OR o.kilos = 0)
                       AND LOWER(TRIM(r.codigo_sap_padre)) = LOWER(TRIM(o.codigo_producto))`);
-                // Restaurar las mermas protegidas (re-vinculadas por enlace)
-                const resMer = await client.query(SQL_RESTAURAR_MERMAS);
-                await client.query('DROP TABLE IF EXISTS _mermas_hist_bak');
-                resumen.mermas_restauradas = resMer.rowCount;
+                if (!novedades) {
+                    // Restaurar las mermas protegidas (re-vinculadas por enlace)
+                    const resMer = await client.query(SQL_RESTAURAR_MERMAS);
+                    await client.query('DROP TABLE IF EXISTS _mermas_hist_bak');
+                    resumen.mermas_restauradas = resMer.rowCount;
+                }
             }
 
         } else if (tabla === '01_orden_n') {
-            if (primero) await client.query(`DELETE FROM pedido_historial WHERE accion = 'NOTA_HISTORICA_ACCESS'`);
+            if (limpiar) await client.query(`DELETE FROM pedido_historial WHERE accion = 'NOTA_HISTORICA_ACCESS'`);
             const pedMap = new Map();
             const pedDb = await client.query('SELECT id, id_access FROM pedidos WHERE id_access IS NOT NULL');
             for (const p of pedDb.rows) pedMap.set(num(p.id_access), p.id);
@@ -255,7 +349,7 @@ async function importarTabla(tabla, filas, opts = {}) {
             const ptE = tabla === '03_pt_e' ? filas : null;
             const ptD = tabla === '03_pt_d' ? filas : null;
             if (fabE) {
-                if (primero) await client.query('DELETE FROM fabricacion_historica WHERE es_historico = TRUE');
+                if (limpiar) await client.query('DELETE FROM fabricacion_historica WHERE es_historico = TRUE');
                 await client.query(`CREATE TABLE IF NOT EXISTS _fab_e_bak (id INTEGER, fecha TIMESTAMP, maquina VARCHAR(255), turno VARCHAR(255), hr_inicio TIMESTAMP, hr_termino TIMESTAMP, operador VARCHAR(255))`);
                 if (primero) await client.query('DELETE FROM _fab_e_bak');
                 resumen.insertadas = await insertarLotes(client,
@@ -284,7 +378,7 @@ async function importarTabla(tabla, filas, opts = {}) {
                     ptE, 500,
                     e => [num(e.Id), fecha(e.Fecha), fecha(e.Hora), txt(e.Responsable), txt(e.Atril)]);
             } else if (ptD) {
-                if (primero) await client.query('DELETE FROM producto_terminado_hist WHERE es_historico = TRUE');
+                if (limpiar) await client.query('DELETE FROM producto_terminado_hist WHERE es_historico = TRUE');
                 const partes = new Map();
                 const pDb = await client.query('SELECT id, fecha, hora, responsable, atril FROM _pt_e_bak');
                 for (const p of pDb.rows) partes.set(num(p.id), p);
@@ -303,7 +397,7 @@ async function importarTabla(tabla, filas, opts = {}) {
                 id SERIAL PRIMARY KEY, id_access INTEGER, area VARCHAR(100) DEFAULT '',
                 detalle VARCHAR(255) NOT NULL, responsable VARCHAR(150) DEFAULT '',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
-            if (primero) await client.query('DELETE FROM reclamos_motivos');
+            if (limpiar) await client.query('DELETE FROM reclamos_motivos');
             resumen.insertadas = await insertarLotes(client,
                 'INSERT INTO reclamos_motivos (id_access, area, detalle, responsable) VALUES ',
                 filas, 200, r => [num(r.Id), txt(r.Area), txt(r.Detalle), txt(r.IdResponsable)]);
@@ -320,7 +414,7 @@ async function importarTabla(tabla, filas, opts = {}) {
             await client.query('ALTER TABLE mermas ADD COLUMN IF NOT EXISTS area_texto VARCHAR(150)');
             await client.query('ALTER TABLE mermas ADD COLUMN IF NOT EXISTS responsable_area VARCHAR(100)');
             await client.query('ALTER TABLE mermas ADD COLUMN IF NOT EXISTS responsable_nombre VARCHAR(255)');
-            if (primero) await client.query(`DELETE FROM mermas WHERE creado_por = 'MIGRACION_ACCESS'`);
+            if (limpiar) await client.query(`DELETE FROM mermas WHERE creado_por = 'MIGRACION_ACCESS'`);
             const partes = new Map();
             const pDb = await client.query('SELECT id, fecha FROM _repo_e_bak');
             for (const p of pDb.rows) partes.set(num(p.id), p);
@@ -354,7 +448,7 @@ async function importarTabla(tabla, filas, opts = {}) {
             // fecha, motivo, responsable, estado y VALOR. Se cruzan con las
             // ordenes para las medidas (4 unidades) y el cliente.
             await client.query('ALTER TABLE reclamos_devoluciones ADD COLUMN IF NOT EXISTS id_access INTEGER');
-            if (primero) await client.query('DELETE FROM reclamos_devoluciones WHERE id_access IS NOT NULL');
+            if (limpiar) await client.query('DELETE FROM reclamos_devoluciones WHERE id_access IS NOT NULL');
             const ordMap = new Map();
             const oDb = await client.query(`SELECT pedido_sap_id, item_numero, cliente, ancho, alto, cantidad, kilos
                 FROM produccion_ordenes WHERE pedido_sap_id IS NOT NULL`);
@@ -420,4 +514,4 @@ async function importarTabla(tabla, filas, opts = {}) {
     }
 }
 
-module.exports = { TABLAS, detectarTabla, importarTabla };
+module.exports = { TABLAS, detectarTabla, importarTabla, llavesExistentes, llaveDeFila };

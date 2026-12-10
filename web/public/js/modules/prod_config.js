@@ -712,7 +712,10 @@ App.registerModule('prod_config', {
     },
     // Valor de Access -> texto para el servidor (fechas naive, adjuntos)
     _accVal(v) {
-        if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 19).replace('T', ' ');
+        // instanceof no cruza realms (pruebas/imports): se verifica con toString
+        if (v instanceof Date || Object.prototype.toString.call(v) === '[object Date]') {
+            return isNaN(v) ? '' : v.toISOString().slice(0, 19).replace('T', ' ');
+        }
         if (v && typeof v === 'object') {
             if (Array.isArray(v)) return v.map(x => (x && x.name) || '').filter(Boolean).join(', ');
             return String(v.name || '');
@@ -732,7 +735,7 @@ App.registerModule('prod_config', {
                 <div class="m-card">
                     <div class="m-card-header"><h3 style="margin:0;font-size:13px">1 · Sube el archivo de Access</h3></div>
                     <div class="m-card-body">
-                        <p style="font-size:11px;color:#64748b;margin:0 0 10px"><b>Recomendado:</b> copia el archivo <b>SYSPROD.accdb</b> completo y selecciónalo aquí: el sistema lee todas sus tablas de una vez. También puedes subir una tabla suelta exportada a Excel/CSV.</p>
+                        <p style="font-size:11px;color:#64748b;margin:0 0 10px"><b>Recomendado:</b> copia el archivo <b>SYSPROD.accdb</b> completo y selecciónalo aquí: el sistema analiza sus tablas y te muestra qué es <b>nuevo</b> frente a lo ya importado. Luego eliges <b>Importar solo lo nuevo</b> (no toca nada de lo ya importado) o <b>Resincronizar todo</b> (para traer correcciones o borrados de Access). También puedes subir una tabla suelta exportada a Excel/CSV.</p>
                         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
                             <div class="form-group" style="min-width:320px;flex:1">
                                 <label>Tabla de origen (solo para archivos exportados sueltos)</label>
@@ -833,52 +836,135 @@ App.registerModule('prod_config', {
         this._accessArchivo = f.name;
         this._accessTablas = tablas;
         this._accessFilas = [];
-        const total = tablas.reduce((a, t) => a + t.filas, 0);
-        // Vista previa: primeras filas de cada tabla (lectura temprana)
-        const previews = tablas.slice(0, 2).map(t => {
-            const filas = t.tabla.getData({ rowLimit: 2 }) || [];
-            const cols = filas.length ? Object.keys(filas[0]) : [];
-            return `<div style="margin-top:8px"><div style="font-size:10px;font-weight:700;color:#334155">${escapeHtml(t.nombre)}</div>
-                <div style="overflow-x:auto"><table style="font-size:10px;border-collapse:collapse">
-                <thead><tr>${cols.slice(0, 10).map(c => `<th style="padding:3px 8px;background:#f8fafc;border:1px solid #e2e8f0">${escapeHtml(c)}</th>`).join('')}</tr></thead>
-                <tbody>${filas.map(r => `<tr>${cols.slice(0, 10).map(c => `<td style="padding:3px 8px;border:1px solid #e2e8f0">${escapeHtml((() => { const v = r[c]; return v === true ? 'Sí' : v === false ? 'No' : String(this._accVal(v) == null ? '' : this._accVal(v)); })())}</td>`).join('')}</tr>`).join('')}</tbody>
-            </table></div></div>`;
-        }).join('');
+        // Convertir valores UNA sola vez (fechas naive igual que en Access):
+        // las filas quedan listas para importar y para comparar llaves
+        for (const t of tablas) {
+            t.datos = t.tabla.getData();
+            for (const r of t.datos) {
+                for (const k of Object.keys(r)) r[k] = this._accVal(r[k]);
+            }
+        }
+        const total = tablas.reduce((a, t) => a + t.datos.length, 0);
         if (prev) {
             prev.innerHTML = `
                 <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px 12px;margin-top:10px">
                     <div style="font-size:12px;font-weight:700;color:#14532d">✔ ${escapeHtml(f.name)} · ${tablas.length} tablas detectadas · ${total.toLocaleString('es-CL')} filas en total</div>
+                    <div id="accAnalisis" style="font-size:11px;color:#475569;margin-top:8px">Analizando qué es nuevo frente a lo ya importado...</div>
+                </div>`;
+        }
+        await this._accAnalizar();
+    },
+
+    // Compara el archivo contra lo YA IMPORTADO (llaves naturales por tabla)
+    // y arma la vista previa exacta: filas nuevas vs ya importadas.
+    async _accAnalizar() {
+        const tablas = this._accessTablas || [];
+        const ctx = { fechasPartes: {} };
+        const repoE = tablas.find(t => t.key === '09_repo_e');
+        if (repoE) for (const r of repoE.datos) {
+            ctx.fechasPartes[String(r.Id == null ? '' : r.Id).trim()] = String(r.Fecha == null ? '' : r.Fecha).slice(0, 19);
+        }
+        const conteo = document.getElementById('accAnalisis');
+        for (const t of tablas) {
+            if (conteo) conteo.innerHTML = `Analizando ${escapeHtml(this._accLabels[t.key] || t.key)}...`;
+            // Tablas (E): datos de apoyo de las otras tablas; se refrescan siempre
+            if (t.key.endsWith('_e')) { t.nuevas = t.datos; t.apoyo = true; t.yaImportadas = 0; continue; }
+            let llaves = [];
+            try {
+                const r = await apiJson(await fetch('/api/produccion/importar-access/llaves?tabla=' + encodeURIComponent(t.key), { headers: this._headers() }));
+                llaves = r.llaves || [];
+            } catch (e) { /* sin llaves: el servidor filtra igual al importar */ }
+            const cuenta = new Map();
+            for (const k of llaves) cuenta.set(String(k), (cuenta.get(String(k)) || 0) + 1);
+            const vistas = new Map();
+            t.nuevas = [];
+            for (const f of t.datos) {
+                const k = String(this._accLlave(t.key, f, ctx) || '');
+                const n = (vistas.get(k) || 0) + 1;
+                vistas.set(k, n);
+                if (n > (cuenta.get(k) || 0)) t.nuevas.push(f);
+            }
+            t.yaImportadas = t.datos.length - t.nuevas.length;
+        }
+        this._accPintarPrevio();
+    },
+
+    // Misma receta de llaves que api/src/services/accessImport.js (llaveDeFila)
+    _accLlave(tabla, f, ctx) {
+        const s = (v) => String(v == null ? '' : v).trim();
+        const d = (v) => String(v == null ? '' : v).trim().slice(0, 19);
+        switch (tabla) {
+            case '01_orden_e': return s(f.OV);
+            case '01_orden_d': return s(f.Enlace) || (s(f.IdOV) + "'" + s(f.Item));
+            case '01_orden_n': return [s(f.Id_Pedidos), d(f.Fecha), s(f.Responsable), s(f.Nota)].join('|');
+            case '02_fab_d': return [s(f.ID_ERDF), s(f.OV), s(f.Item), s(f.Enlace), d(f['Hr_ingreso'])].join('|');
+            case '03_pt_d': return [s(f.Id), s(f.Ov), s(f.Item), s(f.Enlace)].join('|');
+            case '09_repo_d': return [s(f.Enlace), ((ctx && ctx.fechasPartes) || {})[s(f.Idrepo)] || ''].join('|');
+            case '10_motivo':
+            case '10_detalle': return s(f.Id);
+            default: return null;
+        }
+    },
+
+    _accPintarPrevio() {
+        const prev = document.getElementById('accPreview');
+        const tablas = this._accessTablas || [];
+        const total = tablas.reduce((a, t) => a + t.datos.length, 0);
+        const totalNuevas = tablas.reduce((a, t) => a + (t.apoyo ? 0 : t.nuevas.length), 0);
+        if (prev) {
+            prev.innerHTML = `
+                <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px 12px;margin-top:10px">
+                    <div style="font-size:12px;font-weight:700;color:#14532d">✔ ${escapeHtml(this._accArchivoDb || '')} · ${tablas.length} tablas · ${total.toLocaleString('es-CL')} filas en el archivo</div>
                     <div style="margin-top:8px">${tablas.map(t => `
                         <div style="display:flex;justify-content:space-between;gap:10px;font-size:11px;color:#475569;padding:3px 0;border-bottom:1px dashed #e2e8f0">
                             <span>✔ ${escapeHtml(this._accLabels[t.key] || t.nombre)}</span>
-                            <span style="font-weight:700;color:#14532d">${t.filas.toLocaleString('es-CL')} filas</span>
+                            <span>${t.datos.length.toLocaleString('es-CL')} filas${t.apoyo
+                                ? ' · <span style="color:#64748b">datos de apoyo (se refrescan siempre)</span>'
+                                : ` · <b style="color:${t.nuevas.length ? '#b45309' : '#14532d'}">${t.nuevas.length.toLocaleString('es-CL')} nuevas</b> · ${t.yaImportadas.toLocaleString('es-CL')} ya importadas`}</span>
                         </div>`).join('')}</div>
-                    ${previews}
-                    <button class="btn btn-accent" id="accBtnImportar" style="margin-top:10px" onclick="App.modules.prod_config.accessImportarTodo()">Importar las ${tablas.length} tablas (${total.toLocaleString('es-CL')} filas)</button>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+                        <button class="btn btn-accent" id="accBtnImportar" onclick="App.modules.prod_config.accessImportarTodo('novedades')">Importar solo lo nuevo (${totalNuevas.toLocaleString('es-CL')} filas)</button>
+                        <button class="btn btn-outline" id="accBtnResync" onclick="App.modules.prod_config.accessImportarTodo('reemplazo')">Resincronizar todo (reemplaza el histórico)</button>
+                    </div>
+                    <div style="font-size:10px;color:#64748b;margin-top:6px"><b>Solo lo nuevo</b> no toca nada de lo ya importado (lo recomendado). <b>Resincronizar</b> reemplaza el histórico completo con el archivo: úsalo cuando corrijas o borres cosas en Access.</div>
                 </div>`;
         }
     },
 
-    // Importa todas las tablas del .accdb en orden. Las tablas grandes se
-    // envian en lotes (el detalle 02_fab_d llega a 640k filas). Muestra
-    // progreso claro y un AVISO GRANDE al terminar (completado o error).
-    async accessImportarTodo() {
+    // Importa las tablas del .accdb en orden. modo = 'novedades' (por defecto)
+    // sube SOLO las filas nuevas sin tocar lo ya importado; modo = 'reemplazo'
+    // resincroniza el historico completo (para traer correcciones de Access).
+    async accessImportarTodo(modo) {
+        modo = modo === 'reemplazo' ? 'reemplazo' : 'novedades';
         const tablas = this._accessTablas || [];
         const res = document.getElementById('accResultado');
         if (!tablas.length) { App.showAlert('Primero selecciona un archivo .accdb', 'danger'); return; }
         if (this._accImportando) { App.showAlert('Ya hay una importación en curso, espera a que termine', 'danger'); return; }
+        if (modo === 'reemplazo') {
+            const ok = await App.confirm('¿Resincronizar todo el histórico? Se reemplazará con el contenido del archivo (para traer correcciones o borrados de Access). Lo recomendado es "Importar solo lo nuevo".');
+            if (!ok) return;
+        }
         this._accImportando = true;
         const btn = document.getElementById('accBtnImportar');
+        const btn2 = document.getElementById('accBtnResync');
         const setBtn = (txt, off) => {
-            if (!btn) return;
-            btn.textContent = txt;
-            btn.disabled = !!off;
-            btn.style.opacity = off ? '0.65' : '1';
-            btn.style.cursor = off ? 'wait' : 'pointer';
+            for (const b of [btn, btn2]) {
+                if (!b) continue;
+                b.disabled = !!off;
+                b.style.opacity = off ? '0.65' : '1';
+                b.style.cursor = off ? 'wait' : 'pointer';
+            }
+            if (btn && txt) btn.textContent = txt;
         };
         const LOTE = 12000;
         const t0 = Date.now();
-        const totalFilas = tablas.reduce((a, t) => a + (t.filas || 0), 0);
+        // Filas a subir: en 'novedades' solo las nuevas (las tablas de apoyo van
+        // completas porque refrescan los datos auxiliares de importacion)
+        const plan = tablas.map(t => ({
+            t,
+            filas: modo === 'novedades' ? (t.nuevas || []) : (t.datos || [])
+        })).filter(p => !(modo === 'novedades' && !p.t.apoyo && !p.filas.length));
+        const totalFilas = plan.reduce((a, p) => a + p.filas.length, 0);
         let hechas = 0;
         const duracion = (ms) => { const s = Math.round(ms / 1000); return Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s'; };
         const cabecera = (txt) => { const c = document.getElementById('accCabecera'); if (c) c.innerHTML = txt; };
@@ -890,7 +976,7 @@ App.registerModule('prod_config', {
         if (res) {
             res.innerHTML = `
                 <div id="accCaja" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px">
-                    <div id="accCabecera" style="font-size:13px;font-weight:700;color:#0f172a">Preparando la importación...</div>
+                    <div id="accCabecera" style="font-size:13px;font-weight:700;color:#0f172a">Preparando la importación (${modo === 'novedades' ? 'solo lo nuevo' : 'resincronizar todo'})...</div>
                     <div style="height:8px;background:#e2e8f0;border-radius:6px;margin:10px 0 4px;overflow:hidden"><div id="accBarra" style="height:100%;width:0;background:#2563eb;transition:width .4s"></div></div>
                     <div style="display:flex;justify-content:space-between;gap:10px;font-size:10px;color:#64748b">
                         <span id="accLote">...</span><span id="accPct" style="font-weight:700">0%</span>
@@ -906,17 +992,16 @@ App.registerModule('prod_config', {
         let encabezados = null;
         let tablaActual = '', loteActual = '';
         try {
-            for (let nT = 0; nT < tablas.length; nT++) {
-                const t = tablas[nT];
+            for (let nT = 0; nT < plan.length; nT++) {
+                const t = plan[nT].t;
+                const filas = plan[nT].filas;
                 const label = this._accLabels[t.key] || t.key;
                 tablaActual = label;
-                setBtn(`Importando tabla ${nT + 1} de ${tablas.length}...`, true);
-                cabecera(`Importando ${escapeHtml(this._accessArchivoDb || this._accessArchivo || '')} — tabla ${nT + 1} de ${tablas.length}: ${escapeHtml(label)}`);
+                setBtn(`Importando tabla ${nT + 1} de ${plan.length}...`, true);
+                cabecera(`Importando ${escapeHtml(this._accessArchivoDb || this._accessArchivo || '')} — tabla ${nT + 1} de ${plan.length}: ${escapeHtml(label)}`);
                 if (t.key === '01_orden_d' && encabezados === null) encabezados = this._accEncabezados();
-                const filas = t.tabla.getData();
-                for (const r of filas) {
-                    for (const k of Object.keys(r)) r[k] = this._accVal(r[k]);
-                    if (t.key === '01_orden_d' && encabezados) {
+                if (t.key === '01_orden_d' && encabezados) {
+                    for (const r of filas) {
                         const e = encabezados[String(r.Id_Pedidos)] || {};
                         r.Cliente = e.Cliente; r.Vendedor = e.Vendedor;
                         r.FIngreso = e.FIngreso; r.FTermino = e.FTermino;
@@ -932,7 +1017,7 @@ App.registerModule('prod_config', {
                         method: 'POST', headers: this._headers(),
                         body: JSON.stringify({
                             tabla: t.key, archivo: this._accessArchivo,
-                            filas: parte, lote: i, lotes
+                            filas: parte, lote: i, lotes, modo
                         })
                     }));
                     insertadas += Number(r.insertadas) || 0;
@@ -946,15 +1031,18 @@ App.registerModule('prod_config', {
             cabecera(`✔ Importación completada — ${escapeHtml(this._accessArchivoDb || this._accessArchivo || '')}`);
             const caja = document.getElementById('accCaja');
             if (caja) { caja.style.background = '#f0fdf4'; caja.style.borderColor = '#16a34a'; }
+            const txtModo = modo === 'novedades'
+                ? 'Solo se importó lo nuevo: lo que ya estaba importado no se tocó.'
+                : 'Resincronización completada: el histórico quedó idéntico al archivo.';
             if (prog) prog.innerHTML += `
                 <div style="margin-top:10px;padding:14px 16px;background:#16a34a;color:white;border-radius:8px">
                     <div style="font-size:16px;font-weight:800">✅ IMPORTACIÓN COMPLETADA</div>
-                    <div style="font-size:12px;margin-top:4px;font-weight:600">${tablas.length} tablas · ${hechas.toLocaleString('es-CL')} filas · ${dur}</div>
-                    <div style="font-size:11px;margin-top:4px;opacity:.95">La información ya se ve en Power BI y en los módulos relacionados. Puedes repetir la carga cuando quieras: se actualiza sin duplicar.</div>
+                    <div style="font-size:12px;margin-top:4px;font-weight:600">${hechas.toLocaleString('es-CL')} filas · ${dur}</div>
+                    <div style="font-size:11px;margin-top:4px;opacity:.95">${txtModo} La información ya se ve en Power BI y en los módulos relacionados.</div>
                 </div>`;
             if (res) res.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             App.showAlert('✅ Importación completada: ' + hechas.toLocaleString('es-CL') + ' filas en ' + dur);
-            setBtn('Importar de nuevo', false);
+            setBtn(null, false);
         } catch (e) {
             cabecera(`✖ Importación interrumpida — ${escapeHtml(this._accessArchivoDb || this._accessArchivo || '')}`);
             const caja = document.getElementById('accCaja');
@@ -964,11 +1052,11 @@ App.registerModule('prod_config', {
                     <div style="font-size:16px;font-weight:800">✖ IMPORTACIÓN INTERRUMPIDA</div>
                     <div style="font-size:12px;margin-top:4px;font-weight:600">Se detuvo en: ${escapeHtml(tablaActual)}${loteActual ? ' (' + escapeHtml(loteActual) + ')' : ''}</div>
                     <div style="font-size:11px;margin-top:4px;opacity:.95">Motivo: ${escapeHtml(e.message)}</div>
-                    <div style="font-size:11px;margin-top:4px;opacity:.95">No quedaron datos duplicados: corrige el problema y presiona "Importar de nuevo" (también puedes volver a subir el archivo).</div>
+                    <div style="font-size:11px;margin-top:4px;opacity:.95">No quedaron datos duplicados: corrige el problema y vuelve a importar (también puedes volver a subir el archivo).</div>
                 </div>`;
             if (res) res.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             App.showAlert('✖ Importación interrumpida en ' + tablaActual + ': ' + e.message, 'danger');
-            setBtn('Importar de nuevo', false);
+            setBtn(null, false);
         } finally {
             this._accImportando = false;
         }

@@ -145,6 +145,14 @@ router.get('/api/produccion/importar-access/tablas', canView, asyncHandler(async
     res.json({ tablas: accessImport.TABLAS });
 }));
 
+// Llaves ya importadas de una tabla: el frontend las usa para mostrar la
+// vista previa exacta (nuevas vs ya importadas) y subir SOLO lo nuevo
+router.get('/api/produccion/importar-access/llaves', canView, asyncHandler(async (req, res) => {
+    const tabla = String(req.query.tabla || '').trim();
+    if (!accessImport.TABLAS[tabla]) return res.status(400).json({ error: 'Tabla desconocida' });
+    res.json({ llaves: await accessImport.llavesExistentes(tabla) });
+}));
+
 router.post('/api/produccion/importar-access', canCreate, expressLib.json({ limit: '500mb' }), asyncHandler(async (req, res) => {
     let tabla = String(req.body.tabla || '').trim();
     if (!tabla) tabla = accessImport.detectarTabla(req.body.archivo) || '';
@@ -154,8 +162,9 @@ router.post('/api/produccion/importar-access', canCreate, expressLib.json({ limi
     // Lotes: tablas enormes (02_fab_d ~640k filas) se envian por partes
     const lote = Number.isInteger(req.body.lote) ? req.body.lote : 0;
     const lotes = Number.isInteger(req.body.lotes) && req.body.lotes > 0 ? req.body.lotes : 1;
-    console.log('[ACCESS] Importando', tabla, filas.length, 'filas (lote', (lote + 1) + '/' + lotes + ') desde', req.body.archivo || 'archivo');
-    const r = await accessImport.importarTabla(tabla, filas, { lote, lotes });
+    const modo = req.body.modo === 'novedades' ? 'novedades' : 'reemplazo';
+    console.log('[ACCESS] Importando', tabla, filas.length, 'filas (lote', (lote + 1) + '/' + lotes + ', ' + modo + ') desde', req.body.archivo || 'archivo');
+    const r = await accessImport.importarTabla(tabla, filas, { lote, lotes, modo });
     console.log('[ACCESS] Resultado:', JSON.stringify(r));
     res.json(r);
 }));
