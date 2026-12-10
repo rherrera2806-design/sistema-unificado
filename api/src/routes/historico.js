@@ -373,7 +373,7 @@ router.get('/api/historico/reclamos', canView, async (req, res, next) => {
                    TO_CHAR(r.fecha_ingreso, 'YYYY-MM') AS mes,
                    TO_CHAR(r.fecha_ingreso, 'YYYY-MM-DD') AS fecha,
                    r.cliente, r.numero_orden, r.motivo, r.estado,
-                   r.responsable_falla, r.resolucion, r.costo_total, r.items,
+                   r.responsable_falla, r.area_involucrada, r.resolucion, r.costo_total, r.items,
                    COALESCE(NULLIF(TRIM(o.vendedor), ''), ped.vendedor, '') AS vendedor,
                    COALESCE(pc.familia, 'Sin familia') AS familia,
                    COALESCE(fp.nombre_familia, 'Sin familia') AS familia_padre,

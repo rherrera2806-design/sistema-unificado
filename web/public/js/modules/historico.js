@@ -76,9 +76,8 @@ App.registerModule('historico', {
                 <div class="hb-frow"><span class="hb-flbl">Mes</span><div id="hbMeses" class="hb-chips"></div></div>
                 <div class="hb-frow selects">
                     ${this._comboHtml('cliente', 'Buscar cliente...')}
-                    ${this._comboHtml('familia', 'Buscar familia...')}
-                    ${this._comboHtml('subfamilia', 'Buscar subfamilia...')}
                     ${this._comboHtml('grupo', 'Buscar grupo...')}
+                    ${this._comboHtml('familia', 'Buscar familia...')}
                     ${this._comboHtml('vendedor', 'Buscar vendedor...')}
                     ${this._comboHtml('entrega', 'Buscar tipo entrega...')}
                 </div>
@@ -1909,6 +1908,10 @@ App.registerModule('historico', {
     _recFiltradas() {
         const datos = (this._rec && this._rec.detalle) || [];
         const contiene = (v, f) => !f || String(v || '').toLowerCase().includes(String(f).toLowerCase());
+        // Búsqueda SIN distinguir mayúsculas/acentos: con los responsables
+        // nuevos ('Producción', 'Instalación') escribir 'produccion' debe
+        // encontrarlos. El filtro responsable cubre responsable Y área.
+        const busca = (v, f) => !f || this._normTxt(v).includes(this._normTxt(f));
         return datos.filter(r => {
             const anio = (r.mes || '').slice(0, 4);
             const mes = Number((r.mes || '').slice(5, 7));
@@ -1917,8 +1920,8 @@ App.registerModule('historico', {
             if (!contiene(r.cliente, this._f.cliente)) return false;
             if (!contiene(r.vendedor, this._f.vendedor)) return false;
             if (!this._familiaOk(r)) return false;
-            if (!contiene(r.motivo, this._recF.motivo)) return false;
-            if (!contiene(r.responsable_falla, this._recF.resp)) return false;
+            if (!busca(r.motivo, this._recF.motivo)) return false;
+            if (this._recF.resp && !busca(r.responsable_falla, this._recF.resp) && !busca(r.area_involucrada, this._recF.resp)) return false;
             if (this._recF.estado.length && !this._recF.estado.includes(this._normTxt(r.estado || ''))) return false;
             return true;
         });
@@ -1955,10 +1958,8 @@ App.registerModule('historico', {
             <div class="hb-frow">
                 <span class="hb-flbl">Estado</span>
                 <div class="hb-chips">${estados.map(([k, v]) => `<button class="hb-chip ${this._recF.estado.includes(k) ? 'on' : ''}" onclick="App.modules.historico.setRecEstado('${k.replace(/'/g, "\\'")}')"><i class="hb-dot" style="background:${estCol[k] || '#94a3b8'}"></i>${escText(v.etiqueta)}</button>`).join('')}</div>
-            </div>
-            <div class="hb-frow selects">
-                <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar motivo..." value="${escText(this._recF.motivo)}" oninput="App.modules.historico.setRecF('motivo', this.value)"></div>
-                <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar responsable de falla..." value="${escText(this._recF.resp)}" oninput="App.modules.historico.setRecF('resp', this.value)"></div>
+                <div class="hb-combo" style="margin-left:auto;min-width:170px"><input class="hb-combo-input" placeholder="Buscar motivo..." value="${escText(this._recF.motivo)}" oninput="App.modules.historico.setRecF('motivo', this.value)"></div>
+                <div class="hb-combo" style="min-width:190px"><input class="hb-combo-input" placeholder="Buscar responsable de falla..." value="${escText(this._recF.resp)}" oninput="App.modules.historico.setRecF('resp', this.value)"></div>
             </div>`;
     },
 
