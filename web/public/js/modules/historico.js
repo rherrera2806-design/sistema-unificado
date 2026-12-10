@@ -80,6 +80,7 @@ App.registerModule('historico', {
                     ${this._comboHtml('familia', 'Buscar familia...')}
                     ${this._comboHtml('vendedor', 'Buscar vendedor...')}
                     ${this._comboHtml('entrega', 'Buscar tipo entrega...')}
+                    <div id="hbExtraSel" style="display:contents"></div>
                 </div>
                 <div id="hbExtra"></div>
             </div>
@@ -422,6 +423,13 @@ App.registerModule('historico', {
         // Los filtros propios de la pestana Reposiciones se pintan DENTRO del
         // panel de filtros (antes quedaban colgando debajo como un bloque suelto)
         const extra = document.getElementById('hbExtra');
+        // Los buscadores motivo/responsable se alinean en la MISMA fila de
+        // combos, a continuacion de 'Buscar tipo entrega' (hbExtraSel usa
+        // display:contents para sumarse a la grilla de la fila)
+        const extraSel = document.getElementById('hbExtraSel');
+        if (extraSel) {
+            extraSel.innerHTML = (!this._skipExtra && this._tab === 'reclamos' && this._rec) ? this._recSelHtml() : '';
+        }
         if (extra && !this._skipExtra) {
             extra.innerHTML = (this._tab === 'reposiciones' && this._repos) ? this._repoExtraHtml()
                 : (this._tab === 'pedidos' && this._ped) ? this._pedExtraHtml()
@@ -1958,9 +1966,15 @@ App.registerModule('historico', {
             <div class="hb-frow">
                 <span class="hb-flbl">Estado</span>
                 <div class="hb-chips">${estados.map(([k, v]) => `<button class="hb-chip ${this._recF.estado.includes(k) ? 'on' : ''}" onclick="App.modules.historico.setRecEstado('${k.replace(/'/g, "\\'")}')"><i class="hb-dot" style="background:${estCol[k] || '#94a3b8'}"></i>${escText(v.etiqueta)}</button>`).join('')}</div>
-                <div class="hb-combo" style="margin-left:auto;min-width:170px"><input class="hb-combo-input" placeholder="Buscar motivo..." value="${escText(this._recF.motivo)}" oninput="App.modules.historico.setRecF('motivo', this.value)"></div>
-                <div class="hb-combo" style="min-width:190px"><input class="hb-combo-input" placeholder="Buscar responsable de falla..." value="${escText(this._recF.resp)}" oninput="App.modules.historico.setRecF('resp', this.value)"></div>
             </div>`;
+    },
+
+    // Buscadores de la pestana reclamos: se alinean en la MISMA fila de
+    // buscadores generales, a continuacion de 'Buscar tipo entrega'
+    _recSelHtml() {
+        return `
+            <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar motivo..." value="${escText(this._recF.motivo)}" oninput="App.modules.historico.setRecF('motivo', this.value)"></div>
+            <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar responsable de falla..." value="${escText(this._recF.resp)}" oninput="App.modules.historico.setRecF('resp', this.value)"></div>`;
     },
 
     _pintarReclamos() {
@@ -1990,7 +2004,8 @@ App.registerModule('historico', {
             ${this._graficoRecMes(det)}
             <div class="hb-bottom" style="grid-template-columns:1fr 1fr 1fr;margin-top:12px">
                 ${this._tablaRec('Por motivo', det, r => r.motivo || 'Sin motivo')}
-                ${this._tablaRec('Responsable de la falla', det, r => r.responsable_falla || 'Sin responsable')}
+                ${this._tablaRec('Responsable de la falla', det, r => this._respNormalizado(r))}
+                ${this._tablaRec('Área involucrada (Producción)', det.filter(r => this._areaDe(r)), r => this._areaDe(r))}
                 ${this._tablaRec('Top vendedores', det, r => r.vendedor || 'Sin vendedor')}
                 ${this._tablaRec('Top clientes', det, r => r.cliente || 'Sin cliente')}
             </div>
@@ -2216,6 +2231,30 @@ App.registerModule('historico', {
                     </div>`).join('')}
                 </div></div>
             </div>`;
+    },
+
+    // Responsable NORMALIZADO al modelo de 3 niveles: los procesos de planta
+    // que antes se usaban como responsable (Pulido, Templado, Corte y templado,
+    // Laminado, Mecanizado, Pintado, Armado...) hoy son ÁREAS de Producción
+    _RESP_FIJOS: ['Bodega', 'Instalación', 'Cliente', 'Planificación', 'Producción', 'Proveedor', 'Transporte', 'Ventas'],
+    _AREAS_PROC: ['corte', 'corte y templado', 'laminado', 'laminado y armado', 'mecanizado', 'pintado', 'pulido', 'templado', 'temple', 'armado', 'armado y templado'],
+
+    _respNormalizado(r) {
+        const resp = String(r.responsable_falla || '').trim();
+        if (!resp) return 'Sin responsable';
+        const k = this._normTxt(resp);
+        if (this._AREAS_PROC.includes(k)) return 'Producción';
+        const oficial = this._RESP_FIJOS.find(x => this._normTxt(x) === k);
+        return oficial || this._tCase(resp);
+    },
+
+    // Área involucrada: la del modelo nuevo si existe; si el reclamo es legado
+    // (responsable = proceso de planta), ese proceso era su área
+    _areaDe(r) {
+        const area = String(r.area_involucrada || '').trim();
+        if (area) return area;
+        const k = this._normTxt(r.responsable_falla);
+        return this._AREAS_PROC.includes(k) ? String(r.responsable_falla).trim() : '';
     },
 
     _tablaRec(titulo, det, campoFn) {
