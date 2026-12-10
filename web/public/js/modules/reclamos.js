@@ -663,12 +663,12 @@ const Reclamos = {
                             <div class="rc-form-sec-title">Datos generales</div>
                             <div class="rc-form-grid2">
                                 <div class="rc-form-fld">
-                                    <label>Cliente <span class="rc-form-req">*</span></label>
-                                    <input type="text" id="rcCliente" value="${escAttr(r.cliente || '')}" required placeholder="Nombre del cliente" ${!canCreate ? 'readonly' : ''}>
+                                    <label>N° Orden de Venta (OV) <span class="rc-form-req">*</span></label>
+                                    <input type="text" id="rcOrden" value="${escAttr(r.numero_orden || '')}" required placeholder="Escribe el número y el cliente se llena solo" oninput="App.modules.reclamos._onOvInput()" ${!canCreate ? 'readonly' : ''} ${id ? '' : 'autofocus'}>
                                 </div>
                                 <div class="rc-form-fld">
-                                    <label>N° Orden de Venta (OV) <span class="rc-form-req">*</span></label>
-                                    <input type="text" id="rcOrden" value="${escAttr(r.numero_orden || '')}" required placeholder="Escribe el número y el cliente se llena solo" oninput="App.modules.reclamos._onOvInput()" ${!canCreate ? 'readonly' : ''}>
+                                    <label>Cliente <span style="color:#94a3b8;font-weight:400">(automático desde la OV)</span></label>
+                                    <input type="text" id="rcCliente" value="${escAttr(r.cliente || '')}" required placeholder="Se llena solo al escribir la OV" ${!canCreate ? 'readonly' : ''}>
                                 </div>
                             </div>
                         </div>
