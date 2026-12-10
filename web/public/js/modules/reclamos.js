@@ -668,7 +668,7 @@ const Reclamos = {
                                 </div>
                                 <div class="rc-form-fld">
                                     <label>N° Orden de Venta (OV) <span class="rc-form-req">*</span></label>
-                                    <input type="text" id="rcOrden" value="${escAttr(r.numero_orden || '')}" required placeholder="Ej: OV-12345" ${!canCreate ? 'readonly' : ''}>
+                                    <input type="text" id="rcOrden" value="${escAttr(r.numero_orden || '')}" required placeholder="Escribe el número y el cliente se llena solo" oninput="App.modules.reclamos._onOvInput()" ${!canCreate ? 'readonly' : ''}>
                                 </div>
                             </div>
                         </div>
@@ -752,6 +752,8 @@ const Reclamos = {
 
         // Renderizar items existentes
         this.renderItems();
+        // Con la OV se trae el CLIENTE solo y los ITEMS para elegir
+        this._cargarItemsOv();
 
         // Renderizar fotos existentes
         let fotosInit = [];
@@ -1185,6 +1187,84 @@ const Reclamos = {
         if (el) el.value = JSON.stringify(items);
     },
 
+    // ── Captura rápida: la OV trae CLIENTE e ITEMS; solo se capta cantidad ──
+    _ovItems: null,
+    _ovTimer: null,
+    _clienteAuto: '',
+
+    _onOvInput() {
+        clearTimeout(this._ovTimer);
+        this._ovTimer = setTimeout(() => this._cargarItemsOv(), 350);
+    },
+
+    async _cargarItemsOv() {
+        const ov = (document.getElementById('rcOrden')?.value || '').trim();
+        this._ovItems = [];
+        if (ov) {
+            try {
+                const data = await authFetch('/api/reclamos/ov/' + encodeURIComponent(ov) + '/items').then(r => r.json());
+                this._ovItems = (data && Array.isArray(data.items)) ? data.items : [];
+                // Cliente automático desde la OV (si el usuario no escribió otro)
+                const cli = (data && data.cliente) || '';
+                const cliEl = document.getElementById('rcCliente');
+                if (cli && cliEl && (!cliEl.value || cliEl.value === this._clienteAuto)) {
+                    cliEl.value = cli;
+                    this._clienteAuto = cli;
+                }
+            } catch (e) { this._ovItems = []; }
+        }
+        this.renderItems();
+    },
+
+    // Elige el ítem de la OV: llena TODO (código, medidas, kg, valor)
+    _onItemSel(i, itemNum) {
+        const items = this._getItems();
+        const it = items[i];
+        if (!it) return;
+        const o = (this._ovItems || []).find(x => String(x.item) === String(itemNum));
+        if (o) {
+            it.item = String(o.item);
+            it.codigo = o.codigo || '';
+            it.descripcion = o.descripcion || '';
+            it.ancho = Number(o.ancho) || 0;
+            it.alto = Number(o.alto) || 0;
+            it.valor_unitario = Number(o.valor_unitario) || 0;
+        } else {
+            it.item = String(itemNum || '');
+        }
+        this._setItems(items);
+        this.renderItems();
+        this._calcItemAuto(i);
+    },
+
+    // Recalcula M²/Kg/costo del ítem SOLO con la cantidad (datos de la OV)
+    _calcItemAuto(i) {
+        const items = this._getItems();
+        const it = items[i];
+        if (!it) return;
+        const cant = this._parse(document.getElementById('rcCantidad_' + i)?.value) || 1;
+        it.cantidad = cant;
+        const o = (this._ovItems || []).find(x => String(x.item) === String(it.item));
+        if (o) {
+            const n = Number(o.cantidad) || 1;
+            const kgUn = (Number(o.kilos) || 0) / n;
+            const m2Un = (Number(o.m2) || ((Number(o.ancho) || 0) * (Number(o.alto) || 0) / 1e6)) / n;
+            it.m2 = Math.round(m2Un * cant * 10000) / 10000;
+            it.kg = Math.round(kgUn * cant * 100) / 100;
+        }
+        this._setItems(items);
+        const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+        set('rcM2_' + i, it.m2 || '');
+        set('rcKg_' + i, it.kg || '');
+        const costo = (it.valor_unitario || 0) * cant;
+        set('rcCostoTotal_' + i, costo ? this._fmtCLP(costo) : '');
+        const costoInput = document.getElementById('rcCostoTotal');
+        if (costoInput && !costoInput._userEdited) {
+            const total = items.reduce((s, x) => s + (x.valor_unitario || 0) * (x.cantidad || 1), 0);
+            costoInput.value = total > 0 ? this._fmtCLP(total) : '';
+        }
+    },
+
     _fmt(n) {
         if (!n && n !== 0) return '';
         return Number(n).toLocaleString('es-CL');
@@ -1455,6 +1535,8 @@ const Reclamos = {
             const calc = (label, inner) => '<div class="rc-form-fld"><label>' + label + '</label><div class="rc-form-calc"><span class="rc-form-calc-sub">auto</span>' + inner + '</div></div>';
 
             cont.innerHTML = items.map((it, i) => {
+                const ovs = this._ovItems || [];
+                if (ovs.length) return this._itemCardRapida(it, i, ovs);
                 const v = (x) => (x || x === 0) ? x : '';
                 const onCalc = 'App.modules.reclamos._calcItem(' + i + ')';
                 const onSync = 'App.modules.reclamos._syncItemFromRow(' + i + ')';
@@ -1493,6 +1575,48 @@ const Reclamos = {
             const totalItems = items.reduce((sum, it) => sum + (it.valor_unitario || 0) * (it.cantidad || 1), 0);
             costoInput.value = totalItems > 0 ? this._fmtCLP(totalItems) : '';
         }
+    },
+
+    // Tarjeta de CAPTURA RÁPIDA: el ítem elegido de la OV trae todo (código,
+    // descripción, medidas, kg, valor); lo único editable es la cantidad
+    // devuelta. Si la OV no existe en el sistema se usa la tarjeta manual.
+    _itemCardRapida(it, i, ovs) {
+        const canCreate = this._canCreate !== false;
+        const roInp = canCreate ? '' : 'readonly';
+        const o = ovs.find(x => String(x.item) === String(it.item));
+        const n = o ? (Number(o.cantidad) || 1) : 1;
+        const kgUn = o ? (Number(o.kilos) || 0) / n : 0;
+        const m2Un = o ? (Number(o.m2) || ((Number(o.ancho) || 0) * (Number(o.alto) || 0) / 1e6)) / n : 0;
+        const costo = (it.valor_unitario || 0) * (it.cantidad || 1);
+        const opts = '<option value="">Seleccionar ítem de la OV...</option>' + ovs.map(o2 =>
+            '<option value="' + escAttr(String(o2.item)) + '"' + (String(it.item) === String(o2.item) ? ' selected' : '') + '>'
+            + 'Ítem ' + escAttr(String(o2.item)) + ' · ' + escAttr(o2.codigo || '')
+            + (o2.descripcion ? ' — ' + escAttr(String(o2.descripcion).slice(0, 42)) : '') + '</option>').join('');
+        const info = (k, v2) => '<div><div style="font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#8494a8;margin-bottom:2px">' + k + '</div>'
+            + '<div style="font-size:12.5px;font-weight:600;color:#0f172a">' + v2 + '</div></div>';
+        return '<div class="rc-form-item-card">'
+            + '<div class="rc-form-item-head">'
+            + '<div class="rc-form-item-num">' + (i + 1) + '</div>'
+            + '<div class="rc-form-item-title">Producto ' + (i + 1) + '</div>'
+            + (canCreate ? '<button type="button" class="rc-form-item-del" onclick="App.modules.reclamos.removeItem(' + i + ')" title="Quitar producto"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg> Quitar</button>' : '')
+            + '</div>'
+            + '<div class="rc-form-fld"><label>Ítem de la OV <span class="rc-form-req">*</span></label>'
+            + '<select id="rcItemSel_' + i + '" onchange="App.modules.reclamos._onItemSel(' + i + ', this.value)" ' + (canCreate ? '' : 'disabled') + '>' + opts + '</select></div>'
+            + (o ? '<div class="rc-form-item-grid" style="margin-top:10px">'
+                + info('Código SAP', escText(o.codigo || '—'))
+                + info('Descripción', escText(o.descripcion || '—'))
+                + info('Medidas', escText(this._fmt(o.ancho) + ' × ' + this._fmt(o.alto) + ' mm'))
+                + info('Valor unitario', escText(o.valor_unitario ? this._fmtCLP(o.valor_unitario) : 's/precio'))
+                + '</div>'
+                : (it.item ? '<div style="font-size:11px;color:#b45309;margin-top:8px">El ítem no se encontró en la OV: revisa el número.</div>' : ''))
+            + '<div class="rc-form-item-grid" style="margin-top:10px">'
+            + '<div class="rc-form-fld"><label>Cantidad devuelta <span class="rc-form-req">*</span></label><input id="rcCantidad_' + i + '" type="text" inputmode="numeric" value="' + escAttr(it.cantidad || 1) + '" placeholder="1" oninput="App.modules.reclamos._calcItemAuto(' + i + ')" ' + roInp + '></div>'
+            + '<div class="rc-form-fld"><label>M²</label><div class="rc-form-calc"><span class="rc-form-calc-sub">auto</span><input id="rcM2_' + i + '" value="' + escAttr(it.m2 || '') + '" readonly></div></div>'
+            + '<div class="rc-form-fld"><label>Kg</label><div class="rc-form-calc"><span class="rc-form-calc-sub">auto</span><input id="rcKg_' + i + '" value="' + escAttr(it.kg || '') + '" readonly></div></div>'
+            + '<div class="rc-form-fld"><label>Costo total</label><div class="rc-form-calc"><span class="rc-form-calc-sub">auto</span><input id="rcCostoTotal_' + i + '" value="' + escAttr(costo ? this._fmtCLP(costo) : '') + '" readonly></div></div>'
+            + '</div>'
+            + '<div style="font-size:10px;color:#94a3b8;margin-top:8px">Por unidad: ' + escText(this._fmt(kgUn)) + ' kg · ' + escText(m2Un.toFixed(2)) + ' m² — todo lo demás viene de la orden; solo captura la cantidad devuelta.</div>'
+            + '</div>';
     },
 
     async guardar(e) {

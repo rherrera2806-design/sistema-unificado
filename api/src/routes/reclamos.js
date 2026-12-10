@@ -700,6 +700,44 @@ router.delete('/api/reclamos/matriz/:id', perms.delete, async (req, res, next) =
     } catch (e) { next(e); }
 });
 
+// Ítems de una OV: el usuario elige el ítem de la devolución y el sistema
+// trae TODOS sus datos (código, descripción, medidas, kg, valor unitario) —
+// solo se captura la cantidad devuelta. Soporta OV simple y múltiple.
+router.get('/api/reclamos/ov/:numero/items', perms.view, async (req, res, next) => {
+    try {
+        await ensureColumns();
+        const numero = String(req.params.numero || '');
+        if (numero.length > LIM.numero_orden) {
+            return res.status(400).json({ error: `El número de OV no puede superar ${LIM.numero_orden} caracteres` });
+        }
+        const nums = numero.replace(/[^0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+        if (!nums.length) return res.json([]);
+        // Una fila por item: la del PRODUCTO (no las de despiece), con su
+        // valor SAP y sus unidades por pieza
+        const result = await query(`
+            SELECT DISTINCT ON (o.item_numero)
+                   o.item_numero AS item, o.codigo_producto AS codigo,
+                   COALESCE(pc.descripcion, o.descripcion, '') AS descripcion,
+                   COALESCE(NULLIF(TRIM(o.cliente), ''), '') AS cliente,
+                   COALESCE(o.ancho, 0) AS ancho, COALESCE(o.alto, 0) AS alto,
+                   COALESCE(o.cantidad, 1) AS cantidad, COALESCE(o.kilos, 0) AS kilos,
+                   COALESCE(o.metros_cuadrados, 0) AS m2,
+                   sp.precio_unitario AS valor_unitario
+            FROM produccion_ordenes o
+            LEFT JOIN produccion_codigos pc ON LOWER(TRIM(pc.codigo)) = LOWER(TRIM(o.codigo_producto))
+            LEFT JOIN LATERAL (
+                SELECT sp2.precio_unitario FROM sap_precios sp2
+                WHERE sp2.pedido_sap_id = o.pedido_sap_id AND sp2.item_numero = o.item_numero LIMIT 1
+            ) sp ON TRUE
+            WHERE o.pedido_sap_id = ANY($1) AND COALESCE(o.es_compuesto, FALSE) = FALSE
+            ORDER BY o.item_numero`, [nums]);
+        // Cliente de la OV: se autocompleta en el formulario (el usuario solo
+        // escribe el número de pedido)
+        const cliente = result.rows.map(r => r.cliente).find(c => c) || '';
+        res.json({ cliente, items: result.rows });
+    } catch (e) { next(e); }
+});
+
 // Buscar códigos de producción (para autocomplete en items)
 router.get('/api/reclamos/codigos', perms.view, async (req, res, next) => {
     try {
