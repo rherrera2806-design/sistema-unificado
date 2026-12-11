@@ -430,8 +430,11 @@ App.registerModule('historico', {
         // combos, a continuacion de 'Buscar tipo entrega' (hbExtraSel usa
         // display:contents para sumarse a la grilla de la fila)
         const extraSel = document.getElementById('hbExtraSel');
-        if (extraSel) {
-            extraSel.innerHTML = (!this._skipExtra && this._tab === 'reclamos' && this._rec) ? this._recSelHtml() : '';
+        // IMPORTANTE: cuando _skipExtra esta activo (al escribir en un buscador)
+        // NO se toca el innerHTML: reescribirlo borraria el input con foco. Solo
+        // se pinta al abrir/cambiar de pestana (mismo criterio que hbExtra).
+        if (extraSel && !this._skipExtra) {
+            extraSel.innerHTML = (this._tab === 'reclamos' && this._rec) ? this._recSelHtml() : '';
         }
         if (extra && !this._skipExtra) {
             extra.innerHTML = (this._tab === 'reposiciones' && this._repos) ? this._repoExtraHtml()
