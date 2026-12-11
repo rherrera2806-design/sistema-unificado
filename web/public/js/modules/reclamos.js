@@ -1619,6 +1619,30 @@ const Reclamos = {
             + '</div>';
     },
 
+    // Validación de items SEGÚN EL MODO. En captura rápida (ítem elegido de la
+    // OV) el código, medidas y valor vienen de la orden y el espesor ni siquiera
+    // viaja en ella: solo se exige el ítem y la cantidad. En modo manual se
+    // exigen los datos que se capturan a mano. Espesor y V. Unitario nunca son
+    // obligatorios (hay productos sin espesor informado y sin precio SAP).
+    _validarItems(items) {
+        const errores = [];
+        const modoRapido = (this._ovItems || []).length > 0;
+        if (items.length === 0) errores.push('Al menos 1 Item');
+        items.forEach((it, i) => {
+            const et = 'Item ' + (i + 1);
+            if (!it.cantidad || it.cantidad <= 0) errores.push(et + ': Cantidad');
+            if (modoRapido) {
+                if (!String(it.item || '').trim()) errores.push(et + ': elegir Ítem de la OV');
+                return;
+            }
+            if (!it.codigo || !it.codigo.trim()) errores.push(et + ': Código');
+            if (!it.descripcion || !it.descripcion.trim()) errores.push(et + ': Descripción');
+            if (!it.ancho || it.ancho <= 0) errores.push(et + ': Ancho');
+            if (!it.alto || it.alto <= 0) errores.push(et + ': Alto');
+        });
+        return errores;
+    },
+
     async guardar(e) {
         e.preventDefault();
         if (this._ocupado) return;   // anti doble-submit
@@ -1637,17 +1661,7 @@ const Reclamos = {
             if (!cliente) errores.push('Cliente');
             if (!ov) errores.push('N° Orden de Venta');
             if (!detalle) errores.push('Detalle del Reclamo');
-            if (items.length === 0) errores.push('Al menos 1 Item');
-            // Validar cada item
-            items.forEach((it, i) => {
-                if (!it.codigo || !it.codigo.trim()) errores.push('Item ' + (i + 1) + ': Código');
-                if (!it.descripcion || !it.descripcion.trim()) errores.push('Item ' + (i + 1) + ': Descripción');
-                if (!it.cantidad || it.cantidad <= 0) errores.push('Item ' + (i + 1) + ': Cantidad');
-                if (!it.ancho || it.ancho <= 0) errores.push('Item ' + (i + 1) + ': Ancho');
-                if (!it.alto || it.alto <= 0) errores.push('Item ' + (i + 1) + ': Alto');
-                if (!it.espesor || it.espesor <= 0) errores.push('Item ' + (i + 1) + ': Espesor');
-                if (!it.valor_unitario || it.valor_unitario <= 0) errores.push('Item ' + (i + 1) + ': V. Unitario');
-            });
+            errores.push(...this._validarItems(items));
             if (errores.length > 0) {
                 App.toast('Campos obligatorios: ' + errores.join(', '), 'error');
                 return;
