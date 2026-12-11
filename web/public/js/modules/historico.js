@@ -19,6 +19,8 @@ App.registerModule('historico', {
     _recF: { estado: [], motivo: '', resp: '', vendedor: '' },
     // Drill-down: al pinchar una fila de un informe, el DETALLE se filtra
     _recDrill: null,
+    // Drill-down de la pestana Reposiciones (responsable/estacion/causa/subcausa)
+    _repoDrill: null,
     _recMetrica: 'cantidad',
     _dias: 0,
     _meses: 0,
@@ -93,6 +95,7 @@ App.registerModule('historico', {
     limpiar() {
         this._f = { desde: this._f.desde, hasta: this._f.hasta, cliente: '', familia: '', subfamilia: '', grupo: '', vendedor: '', entrega: '' };
         this._recDrill = null;
+        this._repoDrill = null;
         // 'Anular toda la seleccion' = volver al estado inicial: el ANO EN CURSO
         // marcado (no vacio), consistente con la apertura de cada pestana.
         this._anios = [this._anioDefault()];
@@ -434,7 +437,8 @@ App.registerModule('historico', {
         // NO se toca el innerHTML: reescribirlo borraria el input con foco. Solo
         // se pinta al abrir/cambiar de pestana (mismo criterio que hbExtra).
         if (extraSel && !this._skipExtra) {
-            extraSel.innerHTML = (this._tab === 'reclamos' && this._rec) ? this._recSelHtml() : '';
+            extraSel.innerHTML = (this._tab === 'reclamos' && this._rec) ? this._recSelHtml()
+                : (this._tab === 'reposiciones' && this._repos) ? this._repoSelHtml() : '';
         }
         if (extra && !this._skipExtra) {
             extra.innerHTML = (this._tab === 'reposiciones' && this._repos) ? this._repoExtraHtml()
@@ -1298,6 +1302,28 @@ App.registerModule('historico', {
     },
     setRepoMetrica(m) { this._repoMetrica = m; this._pintar(); },
 
+    // ---- Drill-down de Reposiciones: clic en un informe filtra el detalle ----
+    setRepoDrill(campo, key, label) {
+        if (this._repoDrill && this._repoDrill.campo === campo && this._repoDrill.key === key) this._repoDrill = null;
+        else this._repoDrill = { campo, key, label: label || key };
+        this._pintar();
+    },
+    clearRepoDrill() { this._repoDrill = null; this._pintar(); },
+    // Valor del campo de drill con la MISMA logica que las tablas/donuts
+    _repoDrillVal(r, campo) {
+        if (campo === 'responsable_area') return r.responsable_area || 'Sin responsable';
+        if (campo === 'estacion') return r.estacion || 'Sin estación';
+        return r[campo] || 'Sin dato';
+    },
+    _repoDrillFiltradas(det) {
+        const d = this._repoDrill;
+        if (!d) return det;
+        return det.filter(r => {
+            const crudo = String(this._repoDrillVal(r, d.campo) || 'Sin dato').trim() || 'Sin dato';
+            return this._normTxt(crudo) === d.key;
+        });
+    },
+
     _repoExtraHtml() {
         const det = (this._repos && this._repos.detalle) || [];
         // Estaciones UNIFICADAS por clave normalizada (ATRIL / Atril / atril = 1
@@ -1320,11 +1346,15 @@ App.registerModule('historico', {
             <div class="hb-frow">
                 <span class="hb-flbl">Estación</span>
                 <div class="hb-chips">${estaciones.map(([k, v]) => `<button class="hb-chip ${this._repoF.est.includes(k) ? 'on' : ''}" onclick="App.modules.historico.setRepoEst('${k.replace(/'/g, "\\'")}')">${escText(v.etiqueta)}</button>`).join('')}</div>
-            </div>
-            <div class="hb-frow selects">
-                <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar causa..." value="${escText(this._repoF.causa)}" oninput="App.modules.historico.setRepoF('causa', this.value)"></div>
-                <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar responsable..." value="${escText(this._repoF.resp)}" oninput="App.modules.historico.setRepoF('resp', this.value)"></div>
             </div>`;
+    },
+
+    // Buscadores de la pestana reposiciones: se alinean en la MISMA fila de
+    // buscadores generales, a continuacion de 'Buscar tipo entrega'
+    _repoSelHtml() {
+        return `
+            <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar causa..." value="${escText(this._repoF.causa)}" oninput="App.modules.historico.setRepoF('causa', this.value)"></div>
+            <div class="hb-combo"><input class="hb-combo-input" placeholder="Buscar responsable..." value="${escText(this._repoF.resp)}" oninput="App.modules.historico.setRepoF('resp', this.value)"></div>`;
     },
 
     _pintarReposiciones(filasKpi) {
@@ -1354,32 +1384,51 @@ App.registerModule('historico', {
             <div class="hb-grid" style="align-items:flex-start">
                 <div class="hb-kpis" style="width:330px;flex-shrink:0">
                     ${this._donutRepo('Causa de la merma', det, 'causa')}
-                    ${this._tablaRepo('Responsable', det, r => r.responsable_area || 'Sin responsable', 'cantidad', 'kilos')}
+                    ${this._tablaRepo('Responsable', det, r => r.responsable_area || 'Sin responsable', 'cantidad', 'kilos', false, 'responsable_area')}
                     ${this._donutRepo('SubCausa', det, 'subcausa')}
+                    ${this._donutRepo('Estación de la merma', det, 'estacion')}
                 </div>
                 <div class="hb-main">
-                    ${this._tablaDetalleRepo(det)}
+                    ${this._tablaDetalleRepo(this._repoDrillFiltradas(det))}
                     ${this._barrasRepo(det)}
-                    ${this._tablaRepo('Área / estación de la merma', det, r => r.estacion || 'Sin estación', 'cantidad', 'kilos', true)}
+                    ${this._tablaRepo('Área / estación de la merma', det, r => r.estacion || 'Sin estación', 'cantidad', 'kilos', true, 'estacion')}
                 </div>
             </div>`;
     },
 
     _donutRepo(titulo, det, campo) {
+        // Mismo agrupamiento que las tablas: variantes unificadas por clave
+        // normalizada (ATRIL / Atril = 1 rebanada) y valor en kilos (o cantidad)
         const mapa = {};
+        const variantes = {};
         let total = 0;
         for (const r of det) {
-            const k = r[campo] || 'Sin dato';
+            const crudo = String(this._repoDrillVal(r, campo) || 'Sin dato').trim() || 'Sin dato';
+            const k = this._normTxt(crudo) || 'sin dato';
+            if (!mapa[k]) { mapa[k] = 0; variantes[k] = {}; }
+            variantes[k][crudo] = (variantes[k][crudo] || 0) + 1;
             const v = Number(r.kilos_merma || 0) || Number(r.cantidad || 0);
-            mapa[k] = (mapa[k] || 0) + v;
+            mapa[k] += v;
             total += v;
         }
-        const lista = Object.entries(mapa).sort((a, b) => b[1] - a[1]).slice(0, 7);
+        const escJs = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+        let lista = Object.keys(mapa).map(k => ({
+            k,
+            v: mapa[k],
+            etiqueta: Object.entries(variantes[k]).sort((a, b) => b[1] - a[1])[0][0]
+        })).sort((a, b) => b.v - a.v);
+        // Con muchas categorias (ej. Estaciones hay ~20) el resto se agrupa
+        // en 'Otras' para que la dona y la leyenda cierren al 100%
+        if (lista.length > 7) {
+            const resto = lista.slice(6);
+            lista = lista.slice(0, 6);
+            lista.push({ k: '__otras__', v: resto.reduce((s, x) => s + x.v, 0), etiqueta: 'Otras (' + resto.length + ')', otras: true });
+        }
         const paleta = ['#22c55e', '#67e8f9', '#1e3a8a', '#1e293b', '#f97316', '#fde047', '#94a3b8', '#8b5cf6'];
         let acum = 0;
-        const stops = lista.map(([, v], i) => {
+        const stops = lista.map((f, i) => {
             const ini = acum;
-            acum += total ? (v / total) * 100 : 0;
+            acum += total ? (f.v / total) * 100 : 0;
             return `${paleta[i % paleta.length]} ${ini}% ${acum}%`;
         }).join(', ');
         return `
@@ -1388,18 +1437,23 @@ App.registerModule('historico', {
                 <div class="hb-pie-wrap">
                     <div class="hb-pie" style="background:conic-gradient(${stops})"><div class="hb-pie-hole"></div></div>
                     <div class="hb-pie-list">
-                        ${lista.map(([k, v], i) => `
-                            <div class="hb-pie-item"><i style="background:${paleta[i % paleta.length]}"></i>
-                                <span class="k" title="${escText(k)}">${escText(k)}</span>
-                                <span class="v">${this._num(total ? (v / total) * 100 : 0, 1)}%</span>
-                            </div>`).join('')}
+                        ${lista.map((f, i) => {
+            const on = this._repoDrill && this._repoDrill.campo === campo && this._repoDrill.key === f.k;
+            const cls = f.otras ? 'hb-pie-item' : `hb-pie-item hb-drill-row${on ? ' hb-drill-on' : ''}`;
+            const click = f.otras ? '' : ` onclick="App.modules.historico.setRepoDrill('${campo}','${escJs(f.k)}','${escJs(f.etiqueta)}')"`;
+            return `<div class="${cls}"${click}><i style="background:${paleta[i % paleta.length]}"></i>
+                                <span class="k" title="${escText(f.etiqueta)}">${escText(f.etiqueta)}</span>
+                                <span class="v">${this._num(total ? (f.v / total) * 100 : 0, 1)}%</span>
+                            </div>`;
+        }).join('')}
                     </div>
                 </div>
             </div>`;
     },
 
-    _tablaRepo(titulo, det, campoFn, colCant, colKg, conColores) {
+    _tablaRepo(titulo, det, campoFn, colCant, colKg, conColores, drillId) {
         // Selector de la unidad a mostrar (Un/M2/Kilos/ml) pero el VALOR $ SIEMPRE
+        // drillId: campo del registro; al pinchar una fila el DETALLE se filtra
         const met = (this._repoMetrica && this._repoMetrica !== 'valor') ? this._repoMetrica : 'kilos';
         const etiqueta = { kilos: 'Kilos', unidades: 'Un', m2: 'M²', ml: 'ml' }[met];
         const val = r => met === 'unidades' ? Number(r.cantidad || 0)
@@ -1425,6 +1479,7 @@ App.registerModule('historico', {
         })).sort((a, b) => b.datos.valor - a.datos.valor || b.datos.v - a.datos.v);
         const tot = { v: 0, valor: 0 };
         filas.forEach(f => { tot.v += f.datos.v; tot.valor += f.datos.valor; });
+        const escJs = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
         return `
             <div class="hb-card">
                 <div class="hb-card-head">
@@ -1434,11 +1489,14 @@ App.registerModule('historico', {
                 <div class="hb-table-wrap"><table class="hb-table">
                     <thead><tr><th class="sticky">${titulo.split(' ')[0]}</th><th>${etiqueta}</th><th class="tot">Valor $</th></tr></thead>
                     <tbody>
-                        ${filas.map(f => `<tr>
+                        ${filas.map(f => {
+            const on = drillId && this._repoDrill && this._repoDrill.campo === drillId && this._repoDrill.key === f.k;
+            return `<tr${drillId ? ` class="hb-drill-row${on ? ' hb-drill-on' : ''}" onclick="App.modules.historico.setRepoDrill('${drillId}','${escJs(f.k)}','${escJs(f.etiqueta)}')"` : ''}>
                             <td class="sticky name">${conColores ? `<i class="hb-dot" style="background:${this._col(f.etiqueta)}"></i>` : ''}${escText(f.etiqueta)}</td>
                             <td><b>${this._num(f.datos.v, 0)}</b></td>
                             <td class="tot ${f.datos.valor ? '' : 'dim'}">${f.datos.valor ? this._num(f.datos.valor, 0) : 's/precio'}</td>
-                        </tr>`).join('')}
+                        </tr>`;
+        }).join('')}
                         <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.v, 0)}</td><td>${this._num(tot.valor, 0)}</td></tr>
                     </tbody>
                 </table></div>
@@ -1447,11 +1505,17 @@ App.registerModule('historico', {
 
     _tablaDetalleRepo(det) {
         const valorTotal = det.reduce((s, r) => s + (r.valor != null ? Number(r.valor) : 0), 0);
+        const drill = this._repoDrill;
+        // Se guarda lo mostrado (con filtros y drill) para exportarlo tal cual
+        this._ultRepoDetalle = det;
         return `
             <div class="hb-card">
-                <div class="hb-card-head"><span class="hb-card-title">Detalle de reposiciones</span><span class="hb-sub2">${this._num(det.length)} registros · valorizado ${this._num(valorTotal, 0)}</span></div>
+                <div class="hb-card-head"><span class="hb-card-title">Detalle de reposiciones</span>
+                    ${drill ? `<button class="hb-chip on" onclick="App.modules.historico.clearRepoDrill()" title="Quitar el filtro">✕ ${escText(drill.label)} · filtrado</button>` : ''}
+                    <button class="btn btn-outline" style="margin-left:auto;padding:7px 14px;font-size:11.5px;font-weight:700" onclick="App.modules.historico.exportarDetalleRepo()">⬇ Exportar Excel</button>
+                    <span class="hb-sub2">${this._num(det.length)} registros · valorizado ${this._num(valorTotal, 0)}</span></div>
                 <div class="hb-table-wrap"><table class="hb-table">
-                    <thead><tr><th class="sticky">Fecha</th><th>Enlace</th><th>Producto</th><th>Cliente</th><th>Causa</th><th>SubCausa</th><th>Estación</th><th>Cant.</th><th>Kilos</th><th>Valor $</th></tr></thead>
+                    <thead><tr><th class="sticky">Fecha</th><th>Enlace</th><th style="text-align:left">Producto</th><th style="text-align:left">Cliente</th><th style="text-align:left">Causa</th><th style="text-align:left">SubCausa</th><th style="text-align:left">Estación</th><th>Cant.</th><th>Kilos</th><th>Valor $</th></tr></thead>
                     <tbody>
                         ${det.map(r => `<tr>
                             <td class="sticky">${escText((r.fecha || '').split('-').reverse().join('-'))}</td>
@@ -1865,6 +1929,36 @@ App.registerModule('historico', {
         XLSXLib.utils.book_append_sheet(wb, ws, 'Detalle reclamos');
         const drill = this._recDrill;
         XLSXLib.writeFile(wb, 'detalle_reclamos' + (drill ? '_' + String(drill.label).replace(/\s+/g, '_') : '') + '.xlsx');
+    },
+
+    // Exporta el DETALLE DE REPOSICIONES tal como se muestra (con filtros,
+    // estacion/causa y drill activo) a Excel
+    exportarDetalleRepo() {
+        const lista = this._ultRepoDetalle || [];
+        const XLSXLib = window.XLSX;
+        if (!lista.length) { App.showAlert('No hay reposiciones para exportar', 'warning'); return; }
+        if (!XLSXLib) { App.showAlert('Librería XLSX no cargada', 'danger'); return; }
+        const rows = lista.map(r => ({
+            'Fecha': String(r.fecha || '').split('-').reverse().join('-'),
+            'Enlace': r.enlace || '',
+            'Producto': r.descripcion || '',
+            'Cliente': r.cliente || '',
+            'Causa': r.causa || '',
+            'SubCausa': r.subcausa || '',
+            'Estación': r.estacion || '',
+            'Responsable': r.responsable_area || 'Sin responsable',
+            'Cant.': Number(r.cantidad || 0),
+            'Kilos': Number(r.kilos_merma || 0),
+            'M²': Number(r.m2_mermados || 0),
+            'ml': Number(r.ml_merma || 0),
+            'Valor $': r.valor != null ? Number(r.valor) : 's/precio'
+        }));
+        const ws = XLSXLib.utils.json_to_sheet(rows);
+        ws['!cols'] = [{ wch: 11 }, { wch: 14 }, { wch: 42 }, { wch: 28 }, { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 20 }, { wch: 7 }, { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 12 }];
+        const wb = XLSXLib.utils.book_new();
+        XLSXLib.utils.book_append_sheet(wb, ws, 'Detalle reposiciones');
+        const drill = this._repoDrill;
+        XLSXLib.writeFile(wb, 'detalle_reposiciones' + (drill ? '_' + String(drill.label).replace(/\s+/g, '_') : '') + '.xlsx');
     },
 
     _tablaPedidos(titulo, filas, campoFn) {
