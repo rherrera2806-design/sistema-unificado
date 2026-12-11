@@ -17,6 +17,8 @@ App.registerModule('historico', {
     _pedVista: 'mes',
     _rec: null,
     _recF: { estado: [], motivo: '', resp: '', vendedor: '' },
+    // Drill-down: al pinchar una fila de un informe, el DETALLE se filtra
+    _recDrill: null,
     _recMetrica: 'cantidad',
     _dias: 0,
     _meses: 0,
@@ -90,6 +92,7 @@ App.registerModule('historico', {
 
     limpiar() {
         this._f = { desde: this._f.desde, hasta: this._f.hasta, cliente: '', familia: '', subfamilia: '', grupo: '', vendedor: '', entrega: '' };
+        this._recDrill = null;
         // 'Anular toda la seleccion' = volver al estado inicial: el ANO EN CURSO
         // marcado (no vacio), consistente con la apertura de cada pestana.
         this._anios = [this._anioDefault()];
@@ -2003,13 +2006,13 @@ App.registerModule('historico', {
             ${this._rqBlocks(det, tot, resol, pctRes, meses, anioSel)}
             ${this._graficoRecMes(det)}
             <div class="hb-bottom" style="grid-template-columns:1fr 1fr 1fr;margin-top:12px">
-                ${this._tablaRec('Por motivo', det, r => r.motivo || 'Sin motivo')}
-                ${this._tablaRec('Responsable de la falla', det, r => this._respNormalizado(r))}
-                ${this._tablaRec('Área involucrada (Producción)', det.filter(r => this._areaDe(r)), r => this._areaDe(r))}
-                ${this._tablaRec('Top vendedores', det, r => r.vendedor || 'Sin vendedor')}
-                ${this._tablaRec('Top clientes', det, r => r.cliente || 'Sin cliente')}
+                ${this._tablaRec('Por motivo', det, r => r.motivo || 'Sin motivo', 'motivo')}
+                ${this._tablaRec('Responsable de la falla', det, r => this._respNormalizado(r), 'resp')}
+                ${this._tablaRec('Área involucrada (Producción)', det.filter(r => this._areaDe(r)), r => this._areaDe(r), 'area')}
+                ${this._tablaRec('Top vendedores', det, r => r.vendedor || 'Sin vendedor', 'vendedor')}
+                ${this._tablaRec('Top clientes', det, r => r.cliente || 'Sin cliente', 'cliente')}
             </div>
-            ${this._tablaRecDetalle(det)}`;
+            ${this._tablaRecDetalle(this._recDrillFiltradas(det))}`;
     },
 
     // ---------- Tarjetas estilo Reporte de Reclamos ----------
@@ -2249,16 +2252,23 @@ App.registerModule('historico', {
     },
 
     // Área involucrada: la del modelo nuevo si existe; si el reclamo es legado
-    // (responsable = proceso de planta), ese proceso era su área
+    // (responsable = proceso de planta), ese proceso era su área.
+    // 'Temple' es lo mismo que 'Templado': se unifica dejándolo como Templado
+    _AREAS_CANON: { 'temple': 'Templado', 'templado': 'Templado' },
     _areaDe(r) {
         const area = String(r.area_involucrada || '').trim();
-        if (area) return area;
-        const k = this._normTxt(r.responsable_falla);
-        return this._AREAS_PROC.includes(k) ? String(r.responsable_falla).trim() : '';
+        let a = area;
+        if (!a) {
+            const k = this._normTxt(r.responsable_falla);
+            a = this._AREAS_PROC.includes(k) ? String(r.responsable_falla).trim() : '';
+        }
+        if (!a) return '';
+        return this._AREAS_CANON[this._normTxt(a)] || a;
     },
 
-    _tablaRec(titulo, det, campoFn) {
+    _tablaRec(titulo, det, campoFn, drillId) {
         // Columnas FIJAS segun el Power BI original: N° · Un · Kilos · Costo $
+        // drillId: al pinchar una fila el DETALLE de reclamos se filtra con ella
         const mapa = {};
         const variantes = {};
         for (const r of det) {
@@ -2272,30 +2282,63 @@ App.registerModule('historico', {
             mapa[k].un += u.un; mapa[k].kg += u.kg;
         }
         const filas = Object.keys(mapa).map(k => ({
+            key: k,
             etiqueta: this._tCase(Object.entries(variantes[k]).sort((a, b) => b[1] - a[1])[0][0]),
             n: mapa[k].n, un: mapa[k].un, kg: mapa[k].kg, costo: mapa[k].costo
         })).sort((a, b) => b.costo - a.costo);
         const tot = { n: 0, un: 0, kg: 0, costo: 0 };
         filas.forEach(f => { tot.n += f.n; tot.un += f.un; tot.kg += f.kg; tot.costo += f.costo; });
+        const escJs = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
         return `
             <div class="hb-card">
                 <div class="hb-card-head">
                     <span class="hb-card-title">${titulo}</span>
+                    ${drillId ? '<span class="hb-sub2">clic en una fila → filtra el detalle</span>' : ''}
                 </div>
                 <div class="hb-table-wrap"><table class="hb-table">
                     <thead><tr><th class="sticky">Nombre</th><th>N°</th><th>Un</th><th>Kilos</th><th class="tot">Costo $</th></tr></thead>
                     <tbody>
-                        ${filas.slice(0, 10).map(f => `<tr>
+                        ${filas.slice(0, 10).map(f => {
+            const on = drillId && this._recDrill && this._recDrill.campo === drillId && this._recDrill.key === f.key;
+            return `<tr${drillId ? ` class="hb-drill-row${on ? ' hb-drill-on' : ''}" onclick="App.modules.historico.setRecDrill('${drillId}','${escJs(f.key)}','${escJs(f.etiqueta)}')"` : ''}>
                             <td class="sticky name" title="${escText(f.etiqueta)}">${escText(f.etiqueta)}</td>
                             <td class="dim">${this._num(f.n, 0)}</td>
                             <td>${this._num(f.un, 0)}</td>
                             <td><b>${this._num(f.kg, 0)}</b></td>
                             <td class="tot">${this._num(f.costo, 0)}</td>
-                        </tr>`).join('')}
+                        </tr>`;
+        }).join('')}
                         <tr class="total-row"><td class="sticky">Total</td><td>${this._num(tot.n, 0)}</td><td>${this._num(tot.un, 0)}</td><td>${this._num(tot.kg, 0)}</td><td>${this._num(tot.costo, 0)}</td></tr>
                     </tbody>
                 </table></div>
             </div>`;
+    },
+
+    // ---- Drill-down: clic en un informe filtra el detalle de reclamos ----
+    setRecDrill(campo, key, label) {
+        // Mismo clic de nuevo = quitar el filtro
+        if (this._recDrill && this._recDrill.campo === campo && this._recDrill.key === key) this._recDrill = null;
+        else this._recDrill = { campo, key, label: label || key };
+        this._pintar();
+    },
+    clearRecDrill() { this._recDrill = null; this._pintar(); },
+
+    _recDrillVal(r) {
+        const c = (this._recDrill || {}).campo;
+        if (c === 'motivo') return r.motivo || 'Sin motivo';
+        if (c === 'resp') return this._respNormalizado(r);
+        if (c === 'area') return this._areaDe(r);
+        if (c === 'vendedor') return r.vendedor || 'Sin vendedor';
+        return r.cliente || 'Sin cliente';
+    },
+
+    _recDrillFiltradas(det) {
+        const d = this._recDrill;
+        if (!d) return det;
+        return det.filter(r => {
+            const crudo = String(this._recDrillVal(r) || 'Sin dato').trim() || 'Sin dato';
+            return this._normTxt(crudo) === d.key;
+        });
     },
 
     _tablaRecDetalle(det) {
@@ -2303,9 +2346,12 @@ App.registerModule('historico', {
             : /proceso/i.test(String(e || '')) ? 'background:#dbeafe;color:#1d4ed8'
             : /revision/i.test(String(e || '')) ? 'background:#fef3c7;color:#b45309'
             : 'background:#fee2e2;color:#b91c1c';
+        const drill = this._recDrill;
         return `
             <div class="hb-card" style="margin-top:12px">
-                <div class="hb-card-head"><span class="hb-card-title">Detalle de reclamos</span><span class="hb-sub2">${this._num(det.length)} reclamos</span></div>
+                <div class="hb-card-head"><span class="hb-card-title">Detalle de reclamos</span>
+                    ${drill ? `<button class="hb-chip on" onclick="App.modules.historico.clearRecDrill()" title="Quitar el filtro">✕ ${escText(drill.label)} · filtrado</button>` : ''}
+                    <span class="hb-sub2">${this._num(det.length)} reclamos</span></div>
                 <div class="hb-table-wrap"><table class="hb-table">
                     <thead><tr><th class="sticky">N°</th><th style="text-align:left">Fecha</th><th style="text-align:left">Cliente</th><th>Orden</th><th>Item</th><th style="text-align:left">Motivo</th><th style="text-align:left">Responsable</th><th style="text-align:left">Estado</th><th style="text-align:left">Resolución</th><th>Un</th><th>Costo $</th></tr></thead>
                     <tbody>
@@ -2370,6 +2416,9 @@ App.registerModule('historico', {
             .hb-chips{display:flex;gap:6px;flex-wrap:wrap}
             .hb-chip{padding:6px 13px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;font-size:11px;font-weight:700;color:#475569;cursor:pointer}
             .hb-chip.on{background:#0f172a;color:#fff;border-color:#0f172a}
+            .hb-drill-row{cursor:pointer}
+            .hb-drill-row:hover td{background:#eff6ff}
+            .hb-drill-on td{background:#dbeafe!important;font-weight:700}
             .hb-select{padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:11.5px;color:#334155;background:#fff;min-width:130px}
             .hb-combo{position:relative;min-width:170px;flex:1;max-width:260px}
             .hb-combo-input{width:100%;padding:9px 12px;border:1px solid #e2e8f0;border-radius:8px;font-size:11.5px;color:#334155;background:#fff}
