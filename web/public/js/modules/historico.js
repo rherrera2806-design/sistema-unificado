@@ -1833,6 +1833,40 @@ App.registerModule('historico', {
         XLSXLib.writeFile(wb, 'detalle_pedidos_' + (ctx.clave || 'periodo') + (ctx.grupo ? '_' + String(ctx.grupo).replace(/\s+/g, '_') : '') + '.xlsx');
     },
 
+    // Exporta el DETALLE DE RECLAMOS tal como se muestra (con filtros, drill
+    // y año/mes seleccionados) a Excel
+    exportarDetalleRec() {
+        const lista = this._ultRecDetalle || [];
+        const XLSXLib = window.XLSX;
+        if (!lista.length) { App.showAlert('No hay reclamos para exportar', 'warning'); return; }
+        if (!XLSXLib) { App.showAlert('Librería XLSX no cargada', 'danger'); return; }
+        const rows = lista.map(r => {
+            const u = this._recUnidades(r);
+            return {
+                'N°': r.numero_reclamo,
+                'Fecha': String(r.fecha || '').split('-').reverse().join('-'),
+                'Cliente': r.cliente || '',
+                'Orden (OV)': r.numero_orden || '',
+                'Item': r.items_txt || '',
+                'Motivo': r.motivo || '',
+                'Responsable': this._respNormalizado(r),
+                'Área involucrada': this._areaDe(r),
+                'Estado': r.estado || '',
+                'Resolución': r.resolucion || 'Sin resolver',
+                'Un': u.un,
+                'M²': Math.round(u.m2 * 100) / 100,
+                'Kilos': Math.round(u.kg * 100) / 100,
+                'Costo $': u.costo
+            };
+        });
+        const ws = XLSXLib.utils.json_to_sheet(rows);
+        ws['!cols'] = [{ wch: 8 }, { wch: 11 }, { wch: 32 }, { wch: 16 }, { wch: 10 }, { wch: 24 }, { wch: 14 }, { wch: 16 }, { wch: 12 }, { wch: 26 }, { wch: 7 }, { wch: 8 }, { wch: 8 }, { wch: 12 }];
+        const wb = XLSXLib.utils.book_new();
+        XLSXLib.utils.book_append_sheet(wb, ws, 'Detalle reclamos');
+        const drill = this._recDrill;
+        XLSXLib.writeFile(wb, 'detalle_reclamos' + (drill ? '_' + String(drill.label).replace(/\s+/g, '_') : '') + '.xlsx');
+    },
+
     _tablaPedidos(titulo, filas, campoFn) {
         const mapa = {};
         const variantes = {};
@@ -2350,10 +2384,13 @@ App.registerModule('historico', {
             : /revision/i.test(String(e || '')) ? 'background:#fef3c7;color:#b45309'
             : 'background:#fee2e2;color:#b91c1c';
         const drill = this._recDrill;
+        // Se guarda lo mostrado (con filtros y drill) para exportarlo tal cual
+        this._ultRecDetalle = det;
         return `
             <div class="hb-card" style="margin-top:12px">
                 <div class="hb-card-head"><span class="hb-card-title">Detalle de reclamos</span>
                     ${drill ? `<button class="hb-chip on" onclick="App.modules.historico.clearRecDrill()" title="Quitar el filtro">✕ ${escText(drill.label)} · filtrado</button>` : ''}
+                    <button class="btn btn-outline" style="margin-left:auto;padding:7px 14px;font-size:11.5px;font-weight:700" onclick="App.modules.historico.exportarDetalleRec()">⬇ Exportar Excel</button>
                     <span class="hb-sub2">${this._num(det.length)} reclamos</span></div>
                 <div class="hb-table-wrap"><table class="hb-table">
                     <thead><tr><th class="sticky">N°</th><th style="text-align:left">Fecha</th><th style="text-align:left">Cliente</th><th>Orden</th><th>Item</th><th style="text-align:left">Motivo</th><th style="text-align:left">Responsable</th><th style="text-align:left">Estado</th><th style="text-align:left">Resolución</th><th>Un</th><th>Costo $</th></tr></thead>
