@@ -937,7 +937,7 @@ const Reclamos = {
         // ── Cabecera: icono ojo + título + subtítulo + chips ──
         let html = '<div class="rc-ver-head">'
             + '<div class="rc-ver-head-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></div>'
-            + '<div><h3>Devolución #' + escText(r.numero_reclamo || id || '-') + '</h3>'
+            + '<div><h3>Reclamo #' + escText(r.numero_reclamo || id || '-') + '</h3>'
             + '<div class="rc-ver-sub"><span class="rc-ver-sub-fecha">Ingreso ' + this.fmtDate(r.fecha_ingreso) + ' · </span>' + escText(r.cliente || '-') + ' · ' + escText(r.numero_orden || '-') + '</div></div>'
             + '<div class="rc-ver-chips">' + this._chipEstado(estado) + this._chipResolucion(r.resolucion) + '</div>'
             + '</div>';
@@ -1017,7 +1017,7 @@ const Reclamos = {
         const tablaMov = '<table class="rc-ver-items rc-ver-items-mov"><tbody>'
             + (items.length ? filasMov : '<tr><td colspan="2" style="text-align:center;color:#94a3b8">Sin productos registrados</td></tr>')
             + '</tbody><tfoot><tr><td>Total</td><td class="rc-ver-num">' + escText(this._fmtCLP(totalItems)) + '</td></tr></tfoot></table>';
-        html += '<div class="rc-ver-sec"><div class="rc-ver-sec-title">Productos de la devolución</div>' + tablaFull + tablaMov + '</div>';
+        html += '<div class="rc-ver-sec"><div class="rc-ver-sec-title">Productos del reclamo</div>' + tablaFull + tablaMov + '</div>';
 
         // ── Detalle del reclamo ──
         html += '<div class="rc-ver-sec"><div class="rc-ver-sec-title">Detalle del reclamo</div>'
