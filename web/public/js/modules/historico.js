@@ -25,6 +25,10 @@ App.registerModule('historico', {
     _dias: 0,
     _meses: 0,
     _f: { desde: '2021-01-01', hasta: '', cliente: '', familia: '', subfamilia: '', grupo: '', vendedor: '', entrega: '' },
+    // SELECCION MULTIPLA de los combos (cliente/grupo/familia/vendedor/entrega):
+    // cada campo guarda las opciones elegidas y un registro pasa si contiene
+    // ALGUNO de ellas (OR). Sin opciones elegidas manda el texto libre (contiene).
+    _fSel: { cliente: [], grupo: [], familia: [], vendedor: [], entrega: [] },
     _anios: [],
     _mesSel: [],
     // FILTROS INDEPENDIENTES POR PESTANA: cada pestana recuerda SU seleccion de
@@ -94,6 +98,8 @@ App.registerModule('historico', {
 
     limpiar() {
         this._f = { desde: this._f.desde, hasta: this._f.hasta, cliente: '', familia: '', subfamilia: '', grupo: '', vendedor: '', entrega: '' };
+        // Seleccion multipla de los combos: se vacian todos
+        this._fSel = { cliente: [], grupo: [], familia: [], vendedor: [], entrega: [] };
         this._recDrill = null;
         this._repoDrill = null;
         // 'Anular toda la seleccion' = volver al estado inicial: el ANO EN CURSO
@@ -171,16 +177,51 @@ App.registerModule('historico', {
     },
 
     // ---------- Combos con buscador de texto libre (contiene) ----------
+    // Los 5 combos admiten SELECCION MULTIPLA: se pueden elegir varias
+    // opciones (aparecen como chips debajo del buscador) y el registro pasa
+    // si contiene ALGUNA de ellas. El texto escrito sin elegir sigue
+    // filtrando en vivo por contiene, como siempre.
+    _esMulti(campo) {
+        return ['cliente', 'grupo', 'familia', 'vendedor', 'entrega'].indexOf(campo) >= 0;
+    },
+    // Check de un valor contra el combo: con opciones elegidas = OR; sin
+    // opciones = texto libre (contiene) con respaldo opcional de otro filtro.
+    _multiOk(valor, campo, respaldo) {
+        const sel = this._fSel[campo];
+        const v = String(valor || '').toLowerCase();
+        if (sel && sel.length) return sel.some(o => v.includes(String(o).toLowerCase()));
+        const txt = this._f[campo] || respaldo || '';
+        return !txt || v.includes(String(txt).toLowerCase());
+    },
     _comboHtml(campo, ph) {
+        const multi = this._esMulti(campo);
         return `<div class="hb-combo">
             <input id="hbC_${campo}" class="hb-combo-input" placeholder="${ph}" autocomplete="off"
-                value="${escText(this._f[campo] || '')}"
+                value="${multi ? '' : escText(this._f[campo] || '')}"
                 oninput="App.modules.historico.comboInput('${campo}')"
                 onfocus="App.modules.historico.comboInput('${campo}')"
                 onblur="setTimeout(function(){var c=document.getElementById('hbl_${campo}'); if(c) c.style.display='none';},180)"
                 onkeydown="if(event.key==='Enter'){event.preventDefault();App.modules.historico.comboEnter('${campo}');}">
+            ${multi ? `<div class="hb-combo-chips" id="hbc_${campo}">${this._comboChips(campo)}</div>` : ''}
             <div class="hb-combo-list" id="hbl_${campo}"></div>
         </div>`;
+    },
+    // Chips de las opciones elegidas (con 'x' para quitarlas)
+    _comboChips(campo) {
+        const sel = this._fSel[campo] || [];
+        return sel.map(v => `<span class="hb-combo-chip" title="${escAttr(v)}">${escText(v)}<b onclick="App.modules.historico.quitarOpcion('${campo}','${String(v).replace(/'/g, "\\'")}')" title="Quitar">×</b></span>`).join('');
+    },
+    _pintarChips(campo) {
+        const c = document.getElementById('hbc_' + campo);
+        if (c) c.innerHTML = this._comboChips(campo);
+    },
+    quitarOpcion(campo, valor) {
+        const sel = this._fSel[campo] || (this._fSel[campo] = []);
+        const i = sel.indexOf(valor);
+        if (i >= 0) sel.splice(i, 1);
+        this._pintarChips(campo);
+        if (!sel.length) { this._f[campo] = ''; const el = this._comboEl(campo); if (el) el.value = ''; }
+        this._pintar();
     },
     _comboEl(campo) { return document.getElementById('hbC_' + campo); },
     comboInput(campo) {
@@ -188,24 +229,43 @@ App.registerModule('historico', {
         const cont = document.getElementById('hbl_' + campo);
         if (!el || !cont) return;
         const texto = el.value.trim().toLowerCase();
-        // El texto escrito filtra EN VIVO por contiene (sin esperar a elegir)
-        if ((this._f[campo] || '') !== el.value.trim()) {
+        const sel = this._esMulti(campo) ? (this._fSel[campo] || []) : [];
+        // El texto escrito filtra EN VIVO por contiene (sin esperar a elegir),
+        // salvo que ya haya opciones elegidas: ahi el texto solo BUSCA en la
+        // lista (el filtro lo dan los chips, si no se anularian entre si).
+        if (!sel.length && (this._f[campo] || '') !== el.value.trim()) {
             this._f[campo] = el.value.trim();
             this._pintar();
         }
         const lista = (this._listas[campo] || []).filter(v => v.toLowerCase().includes(texto)).slice(0, 60);
         cont.innerHTML = (lista.length
-            ? lista.map(v => `<div class="hb-combo-opt" onmousedown="App.modules.historico.comboElegir('${campo}','${String(v).replace(/'/g, "\\'")}')" title="${escText(v)}">${escText(v)}</div>`).join('')
+            ? lista.map(v => {
+                const elegida = sel.indexOf(v) >= 0;
+                return `<div class="hb-combo-opt${elegida ? ' sel' : ''}" data-v="${escAttr(v)}" onmousedown="App.modules.historico.comboElegir('${campo}', this.dataset.v)" title="${escAttr(v)}">${elegida ? '✓ ' : ''}${escText(v)}</div>`;
+            }).join('')
             : '<div class="hb-combo-opt dim">Sin coincidencias</div>');
         cont.style.display = 'block';
     },
     comboEnter(campo) {
         const cont = document.getElementById('hbl_' + campo);
         const primera = cont && cont.querySelector('.hb-combo-opt:not(.dim)');
-        if (primera) this.comboElegir(campo, primera.textContent);
+        if (primera && primera.dataset && primera.dataset.v != null) this.comboElegir(campo, primera.dataset.v);
     },
     comboElegir(campo, valor) {
         const el = this._comboEl(campo);
+        if (this._esMulti(campo)) {
+            // MULTI: alterna la opcion elegida y el desplegable queda ABIERTO
+            // para seguir marcando varias; el texto se limpia para buscar otra.
+            const sel = this._fSel[campo] || (this._fSel[campo] = []);
+            const i = sel.indexOf(valor);
+            if (i >= 0) sel.splice(i, 1); else sel.push(valor);
+            if (el) el.value = '';
+            this._f[campo] = '';
+            this._pintarChips(campo);
+            this.comboInput(campo);
+            this._pintar();
+            return;
+        }
         if (el) el.value = valor;
         this._f[campo] = valor;
         const cont = document.getElementById('hbl_' + campo);
@@ -268,11 +328,14 @@ App.registerModule('historico', {
         if (!this._anios.length) this._anios = [this._anioDefault()];
     },
     _guardarFiltros() {
+        const sel = {};
+        for (const c of ['cliente', 'grupo', 'familia', 'vendedor', 'entrega']) sel[c] = (this._fSel[c] || []).slice();
         this._fPorTab[this._tab] = {
             cliente: this._f.cliente, familia: this._f.familia, subfamilia: this._f.subfamilia,
             grupo: this._f.grupo,
             vendedor: this._f.vendedor, entrega: this._f.entrega,
-            anios: this._anios.slice(), mesSel: this._mesSel.slice()
+            anios: this._anios.slice(), mesSel: this._mesSel.slice(),
+            sel
         };
     },
     _restaurarFiltros() {
@@ -287,8 +350,14 @@ App.registerModule('historico', {
         this._mesSel = (g.mesSel || []).slice();
         // Reflejar los valores en los buscadores del panel
         for (const c of ['cliente', 'familia', 'subfamilia', 'grupo', 'vendedor', 'entrega']) {
+            if (this._esMulti(c)) {
+                // Multi: el filtro lo dan los CHIPS (el texto queda limpio)
+                this._f[c] = '';
+                this._fSel[c] = ((g.sel || {})[c] || []).slice();
+                this._pintarChips(c);
+            }
             const el = document.getElementById('hbC_' + c);
-            if (el) el.value = this._f[c] || '';
+            if (el) el.value = this._esMulti(c) ? '' : (this._f[c] || '');
         }
     },
 
@@ -370,21 +439,17 @@ App.registerModule('historico', {
             if (!filtro) return true;
             return String(valor || '').toLowerCase().includes(String(filtro).toLowerCase());
         };
-        return contiene(f.familia_padre || f.familia, this._f.familia)
+        return this._multiOk(f.familia_padre || f.familia, 'familia')
             && contiene(f.familia, this._f.subfamilia);
     },
     _txtOk(f) {
-        const contiene = (valor, filtro) => {
-            if (!filtro) return true;
-            return String(valor || '').toLowerCase().includes(String(filtro).toLowerCase());
-        };
         // FAMILIA = la real (Configuracion > Familias, via familia_padre).
         // SUBFAMILIA = la del catalogo de codigos (campo 'familia' de los datos).
-        return contiene(f.cliente, this._f.cliente)
+        return this._multiOk(f.cliente, 'cliente')
             && this._familiaOk(f)
-            && contiene(f.grupo, this._f.grupo)
-            && contiene(f.vendedor, this._f.vendedor)
-            && contiene(f.entrega, this._f.entrega);
+            && this._multiOk(f.grupo, 'grupo')
+            && this._multiOk(f.vendedor, 'vendedor')
+            && this._multiOk(f.entrega, 'entrega');
     },
     _filtradas() {
         return this._filas.filter(f => {
@@ -735,17 +800,16 @@ App.registerModule('historico', {
         });
     },
     _mpFiltradas() {
-        const contiene = (v, f) => !f || String(v || '').toLowerCase().includes(String(f).toLowerCase());
         return (this._porMP || []).filter(f => {
             const anio = (f.mes || '').slice(0, 4);
             const mes = Number((f.mes || '').slice(5, 7));
             if (this._anios.length && !this._anios.includes(anio)) return false;
             if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
-            if (!contiene(f.cliente, this._f.cliente)) return false;
+            if (!this._multiOk(f.cliente, 'cliente')) return false;
             if (!this._familiaOk(f)) return false;
-            if (!contiene(f.grupo, this._f.grupo)) return false;
-            if (!contiene(f.vendedor, this._f.vendedor)) return false;
-            if (!contiene(f.entrega, this._f.entrega)) return false;
+            if (!this._multiOk(f.grupo, 'grupo')) return false;
+            if (!this._multiOk(f.vendedor, 'vendedor')) return false;
+            if (!this._multiOk(f.entrega, 'entrega')) return false;
             return true;
         });
     },
@@ -799,7 +863,6 @@ App.registerModule('historico', {
     // RECHAZADO no se valora. Sin desgloses: eso vive en cada pestana.
     // ============================================================
     _pintarGeneral() {
-        const contiene = (v, f) => !f || String(v || '').toLowerCase().includes(String(f).toLowerCase());
         const enAnioMes = fr => {
             const s = String(fr || '');
             const anio = s.slice(0, 4), mes = Number(s.slice(5, 7));
@@ -811,8 +874,8 @@ App.registerModule('historico', {
         const fab = this._filtradas();
         const ped = ((this._ped && this._ped.filas) || []).filter(r => {
             if (!enAnioMes(r.mes)) return false;
-            return contiene(r.cliente, this._f.cliente) && this._familiaOk(r)
-                && contiene(r.grupo, this._f.grupo) && contiene(r.vendedor, this._f.vendedor);
+            return this._multiOk(r.cliente, 'cliente') && this._familiaOk(r)
+                && this._multiOk(r.grupo, 'grupo') && this._multiOk(r.vendedor, 'vendedor');
         });
         const mer = ((this._repos && this._repos.detalle) || []).filter(r => {
             if (!enAnioMes(r.fecha)) return false;
@@ -820,7 +883,7 @@ App.registerModule('historico', {
         });
         const rec = ((this._rec && this._rec.detalle) || []).filter(r => {
             if (!enAnioMes(r.mes)) return false;
-            return contiene(r.cliente, this._f.cliente) && contiene(r.vendedor, this._f.vendedor)
+            return this._multiOk(r.cliente, 'cliente') && this._multiOk(r.vendedor, 'vendedor')
                 && this._familiaOk(r);
         });
 
@@ -896,8 +959,8 @@ App.registerModule('historico', {
         for (const f of ((this._ped && this._ped.filas) || [])) {
             if (mismoPeriodo && (f.mes || '').slice(0, 4) === anioPrev) {
                 if (!this._mesSel.length || this._mesSel.includes(Number((f.mes || '').slice(5, 7)))) {
-                    if (contiene(f.cliente, this._f.cliente) && this._familiaOk(f)
-                        && contiene(f.grupo, this._f.grupo) && contiene(f.vendedor, this._f.vendedor)) {
+                    if (this._multiOk(f.cliente, 'cliente') && this._familiaOk(f)
+                        && this._multiOk(f.grupo, 'grupo') && this._multiOk(f.vendedor, 'vendedor')) {
                         tonsIngPrev += Number(f.kilos || 0);
                     }
                 }
@@ -907,7 +970,7 @@ App.registerModule('historico', {
         for (const r of ((this._rec && this._rec.detalle) || [])) {
             if (!mismoPeriodo || (r.mes || '').slice(0, 4) !== anioPrev) continue;
             if (this._mesSel.length && !this._mesSel.includes(Number((r.mes || '').slice(5, 7)))) continue;
-            if (!contiene(r.cliente, this._f.cliente) || !contiene(r.vendedor, this._f.vendedor)) continue;
+            if (!this._multiOk(r.cliente, 'cliente') || !this._multiOk(r.vendedor, 'vendedor')) continue;
             recPrev++;
         }
         for (const d of ((this._ped && this._ped.dias_por_mes) || [])) {
@@ -1272,11 +1335,11 @@ App.registerModule('historico', {
             if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
             // TODOS los filtros del panel aplican tambien a las mermas (antes el
             // valor mermado no cambiaba con familia/vendedor/entrega)
-            if (!contiene(r.cliente, this._f.cliente)) return false;
+            if (!this._multiOk(r.cliente, 'cliente')) return false;
             if (!this._familiaOk(r)) return false;
-            if (!contiene(r.grupo, this._f.grupo)) return false;
-            if (!contiene(r.vendedor, this._f.vendedor)) return false;
-            if (!contiene(r.entrega, this._f.entrega)) return false;
+            if (!this._multiOk(r.grupo, 'grupo')) return false;
+            if (!this._multiOk(r.vendedor, 'vendedor')) return false;
+            if (!this._multiOk(r.entrega, 'entrega')) return false;
             if (!contiene(r.causa, this._repoF.causa)) return false;
             if (!contiene(r.responsable_area, this._repoF.resp) && !contiene(r.responsable_nombre, this._repoF.resp)) return false;
             if (this._repoF.est.length && !this._repoF.est.includes(this._normTxt(r.estacion || ''))) return false;
@@ -1585,8 +1648,9 @@ App.registerModule('historico', {
             const mes = Number((r.mes || '').slice(5, 7));
             if (this._anios.length && !this._anios.includes(anio)) return false;
             if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
-            if (!contiene(r.cliente, this._f.cliente)) return false;
-            if (!contiene(r.vendedor, this._f.vendedor || this._pedF.vendedor)) return false;
+            if (!this._multiOk(r.cliente, 'cliente')) return false;
+            if (!this._multiOk(r.vendedor, 'vendedor', this._pedF.vendedor)) return false;
+            if (!this._multiOk(r.grupo, 'grupo')) return false;
             if (!contiene(r.tipo, this._pedF.tipo)) return false;
             if (!this._familiaOk(r)) return false;
             if (this._pedF.grupo.length && !this._pedF.grupo.includes(this._normTxt(r.grupo || ''))) return false;
@@ -2049,7 +2113,6 @@ App.registerModule('historico', {
     },
     _recFiltradas() {
         const datos = (this._rec && this._rec.detalle) || [];
-        const contiene = (v, f) => !f || String(v || '').toLowerCase().includes(String(f).toLowerCase());
         // Búsqueda SIN distinguir mayúsculas/acentos: con los responsables
         // nuevos ('Producción', 'Instalación') escribir 'produccion' debe
         // encontrarlos. El filtro responsable cubre responsable Y área.
@@ -2059,8 +2122,8 @@ App.registerModule('historico', {
             const mes = Number((r.mes || '').slice(5, 7));
             if (this._anios.length && !this._anios.includes(anio)) return false;
             if (this._mesSel.length && !this._mesSel.includes(mes)) return false;
-            if (!contiene(r.cliente, this._f.cliente)) return false;
-            if (!contiene(r.vendedor, this._f.vendedor)) return false;
+            if (!this._multiOk(r.cliente, 'cliente')) return false;
+            if (!this._multiOk(r.vendedor, 'vendedor')) return false;
             if (!this._familiaOk(r)) return false;
             if (!busca(r.motivo, this._recF.motivo)) return false;
             if (this._recF.resp && !busca(r.responsable_falla, this._recF.resp) && !busca(r.area_involucrada, this._recF.resp)) return false;
@@ -2562,6 +2625,12 @@ App.registerModule('historico', {
             .hb-combo-opt:hover{background:#eff6ff;color:#1d4ed8}
             .hb-combo-opt.dim{color:#94a3b8;cursor:default}
             .hb-combo-opt.dim:hover{background:transparent}
+            .hb-combo-opt.sel{background:#eff6ff;color:#1d4ed8;font-weight:700}
+            .hb-combo-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+            .hb-combo-chips:empty{display:none}
+            .hb-combo-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:10.5px;font-weight:700;padding:3px 7px;border-radius:999px}
+            .hb-combo-chip b{cursor:pointer;font-weight:800;color:#60a5fa;line-height:1}
+            .hb-combo-chip b:hover{color:#dc2626}
             .hb-loading{padding:40px;text-align:center;color:#64748b;font-size:13px}
             .hb-grid{display:flex;gap:12px;align-items:flex-start}
             .hb-kpis{display:flex;flex-direction:column;gap:10px;width:220px;flex-shrink:0}
